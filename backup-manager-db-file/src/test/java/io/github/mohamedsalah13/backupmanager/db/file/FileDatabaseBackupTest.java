@@ -198,8 +198,9 @@ class FileDatabaseBackupTest {
         }
 
         assertThat(manager.history("sqlite")).hasSize(2);
+        // Two artifacts, each with its manifest beside it.
         try (var files = Files.list(backups.resolve("sqlite"))) {
-            assertThat(files).hasSize(2);
+            assertThat(files).hasSize(4);
         }
     }
 

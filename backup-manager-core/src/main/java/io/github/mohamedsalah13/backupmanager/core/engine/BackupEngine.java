@@ -5,6 +5,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.BackupContext;
 import io.github.mohamedsalah13.backupmanager.core.api.BackupSource;
 import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
 import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
+import io.github.mohamedsalah13.backupmanager.core.catalog.BackupManifest;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
@@ -218,6 +219,7 @@ public class BackupEngine {
             saveQuietly(record);
 
             if (record.getStatus().isRestorable()) {
+                publishManifests(job, record, workDir);
                 progress.report(job.getName(), BackupPhase.APPLYING_RETENTION, "Applying retention policy");
                 applyRetention(job);
                 progress.report(job.getName(), BackupPhase.DONE, "Backup complete");
@@ -384,6 +386,60 @@ public class BackupEngine {
         }
     }
 
+    /**
+     * Stores the record beside every copy of the artifact, so the catalog can be rebuilt
+     * from a destination after the machine holding it is lost.
+     *
+     * <p>Written last, once verification has settled which copies are good, and only next
+     * to those. A manifest that cannot be stored is logged and nothing more: the backup is
+     * intact and this catalog still describes it.
+     */
+    private void publishManifests(BackupJob job, BackupRecord record, Path workDir) {
+        Path local = workDir.resolve(record.getFileName() + BackupManifest.SUFFIX);
+        try {
+            BackupManifest.write(record, local);
+        } catch (IOException e) {
+            log.warn("Job '{}' could not write the manifest for {}: {}",
+                    job.getName(), record.getFileName(), e.toString());
+            return;
+        }
+        String remotePath = manifestPath(job, record);
+        for (StoredLocation location : record.availableLocations()) {
+            StorageProvider provider = findProvider(job, location.getProviderName());
+            if (provider == null) {
+                continue;
+            }
+            try {
+                provider.store(local, remotePath, ProgressCallback.NOOP);
+            } catch (Exception e) {
+                log.warn("Job '{}' could not store the manifest for {} on '{}': {}. That copy restores"
+                                + " from this catalog but cannot be re-imported if the catalog is lost.",
+                        job.getName(), record.getFileName(), provider.name(), e.toString());
+            }
+        }
+    }
+
+    /**
+     * Removes the manifest that belongs to a deleted artifact. Never throws: backups written
+     * before manifests existed have none, and a leftover manifest is harmless because a
+     * rebuild ignores one with no artifact beside it.
+     */
+    public void deleteManifestQuietly(BackupJob job, BackupRecord record, StorageProvider provider) {
+        if (record.getFileName() == null) {
+            return;
+        }
+        try {
+            provider.delete(manifestPath(job, record));
+        } catch (Exception e) {
+            log.debug("Could not delete the manifest of {} from {}: {}",
+                    record.getFileName(), provider.name(), e.toString());
+        }
+    }
+
+    private static String manifestPath(BackupJob job, BackupRecord record) {
+        return FileNames.remotePath(job.getPathPrefix(), record.getFileName() + BackupManifest.SUFFIX);
+    }
+
     private StorageProvider findProvider(BackupJob job, String name) {
         return job.getDestinations().stream()
                 .filter(p -> p.name().equals(name))
@@ -469,6 +525,7 @@ public class BackupEngine {
                 }
                 try {
                     provider.delete(location.getPath());
+                    deleteManifestQuietly(job, record, provider);
                 } catch (Exception e) {
                     log.warn("Retention: could not delete {} from {}: {}",
                             location.getPath(), location.getProviderName(), e.toString());

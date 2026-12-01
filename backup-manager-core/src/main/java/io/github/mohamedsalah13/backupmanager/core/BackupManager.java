@@ -3,6 +3,8 @@ package io.github.mohamedsalah13.backupmanager.core;
 import io.github.mohamedsalah13.backupmanager.core.api.BackupCatalog;
 import io.github.mohamedsalah13.backupmanager.core.api.BackupListener;
 import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
+import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
+import io.github.mohamedsalah13.backupmanager.core.catalog.CatalogRebuilder;
 import io.github.mohamedsalah13.backupmanager.core.catalog.JsonFileCatalog;
 import io.github.mohamedsalah13.backupmanager.core.engine.BackupEngine;
 import io.github.mohamedsalah13.backupmanager.core.engine.ListenerDispatcher;
@@ -67,6 +69,7 @@ public class BackupManager implements AutoCloseable {
     private final ListenerDispatcher listeners;
     private final BackupEngine backupEngine;
     private final RestoreEngine restoreEngine;
+    private final CatalogRebuilder catalogRebuilder;
     private final BackupScheduler scheduler;
     private final ExecutorService workers;
     private final Path workRoot;
@@ -81,6 +84,7 @@ public class BackupManager implements AutoCloseable {
         this.workRoot = b.workRoot;
         this.backupEngine = new BackupEngine(catalog, listeners, workRoot, b.clock);
         this.restoreEngine = new RestoreEngine(catalog, listeners, workRoot);
+        this.catalogRebuilder = new CatalogRebuilder(catalog, workRoot);
         this.ownsExecutor = b.executor == null;
         this.workers = b.executor != null ? b.executor : defaultExecutor(b.parallelism);
         this.scheduler = new BackupScheduler(this::runScheduled);
@@ -299,6 +303,7 @@ public class BackupManager implements AutoCloseable {
             }
             try {
                 provider.delete(location.getPath());
+                backupEngine.deleteManifestQuietly(job, record, provider);
             } catch (IOException e) {
                 log.warn("Could not delete {} from {}: {}",
                         location.getPath(), provider.name(), e.toString());
@@ -310,6 +315,39 @@ public class BackupManager implements AutoCloseable {
             listeners.onDeleted(record, "deleted on request");
         }
         return allRemoved;
+    }
+
+    // ------------------------------------------------------ catalog rebuild
+
+    /**
+     * Rebuilds this job's catalog entries from the manifests stored beside its backups, on
+     * every destination the job is configured with.
+     *
+     * <p>This is the way back after the machine that held the catalog is lost: register the
+     * same job against the surviving destination — same name, and the same encryption
+     * password if it had one — call this, then restore as usual. Entries the catalog already
+     * has are left alone, so it is safe to call at any time.
+     */
+    public CatalogRebuilder.Result importFromDestinations(String jobName) {
+        return catalogRebuilder.rebuild(requireJob(jobName));
+    }
+
+    /** As {@link #importFromDestinations(String)}, for every registered job. */
+    public CatalogRebuilder.Result importFromDestinations() {
+        CatalogRebuilder.Result total = CatalogRebuilder.Result.EMPTY;
+        for (BackupJob job : jobs.values()) {
+            total = total.plus(catalogRebuilder.rebuild(job));
+        }
+        return total;
+    }
+
+    /**
+     * Rebuilds from one specific destination. A copy is only restorable while the job has a
+     * destination with the same {@link StorageProvider#name()}, since that is how a restore
+     * finds where to download from.
+     */
+    public CatalogRebuilder.Result importFromDestination(String jobName, StorageProvider provider) {
+        return catalogRebuilder.rebuild(requireJob(jobName), provider);
     }
 
     /** Runs the retention policy for one job outside its normal post-backup pass. */

@@ -55,6 +55,7 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 - Restore a specific backup or the latest one, to the original target or a different one
 - Falls back to the next stored copy when one destination is unreachable
 - `testRestore` reads and decodes a backup end to end without writing anything
+- The catalog can be rebuilt from a destination alone, after the machine that held it is lost
 
 **Integrations**
 - Spring Boot starter: auto-configuration, YAML binding, health indicator and Actuator endpoint
@@ -404,6 +405,16 @@ A backup that a kept incremental or differential backup still restores through i
 whatever the policy selects — including a custom `RetentionPolicy`. A chain is removed as a whole
 once no kept backup depends on it.
 
+### A manifest beside every backup
+
+The catalog (`catalog.json`) lives on the machine being backed up, which is the machine a restore
+has to work without. So every artifact gets a small `<artifact>.manifest.json` beside it on each
+destination, holding its catalog entry: codec, checksum, chain link, timestamps.
+
+The manifest is written in the clear even when the artifact is encrypted. It holds no password and
+no key, but it does show the job name, sizes and times. Retention and `deleteBackup` remove it
+together with the artifact.
+
 ### Verification after storing
 
 On by default: every stored copy is downloaded again and its checksum compared. That is the
@@ -453,7 +464,7 @@ readable.
 
 ## Tests
 
-137 tests, including:
+149 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
@@ -462,6 +473,8 @@ readable.
 - One destination failing, every destination failing, incremental chains, corruption detection
 - Retention with incremental chains: the base of a kept backup survives, and a finished chain is
   pruned as a whole
+- Losing the catalog, rebuilding it from the destination and restoring — including an encrypted
+  incremental chain, and a backup disk that came back under a different path
 
 ```bash
 mvn test
@@ -475,6 +488,25 @@ automated tests yet ([#12](https://github.com/MohamedSalah-13/backup-manager-sta
 **Test the restore, not only the backup.** A backup nobody has read is a hypothesis, not a safety
 net. `manager.testRestore(recordId, progress)` reads the file and fully decrypts it without
 writing anything — run it regularly.
+
+**Restoring after the machine is lost.** Configure the same job against the surviving
+destination — the same job name, and the same encryption password if it had one — then rebuild the
+catalog and restore as usual:
+
+```java
+BackupManager manager = BackupManager.builder()
+        .storageRoot(Path.of("C:/ProgramData/MyApp/backups"))   // new, empty
+        .job(sameJobAsBefore)
+        .build();
+
+CatalogRebuilder.Result result = manager.importFromDestinations("main-db");
+manager.restoreLatest("main-db", ProgressCallback.NOOP);
+```
+
+`result` reports what was imported and one line per manifest that could not be read. Calling it
+on a healthy catalog changes nothing. Backups taken before manifests existed have none, so they
+restore only from the original catalog. The Google Drive side of this has no automated test yet
+([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
 
 **The work directory** (`storageRoot/work`) needs room for the largest file the biggest job
 produces, and it holds unencrypted data while a job runs. It is cleared when the application
@@ -491,12 +523,8 @@ Sonatype, or use a domain you own instead. None of this is needed for internal u
 
 ## Known limitations
 
-These come from a code review and are tracked as issues. The first one affects whether a backup
-can be restored at all.
+These come from a code review and are tracked as issues.
 
-- **The catalog is local only:** restoring needs `catalog.json`, which lives on the machine being
-  backed up. Keep a copy of the `storageRoot` folder somewhere else
-  ([#2](https://github.com/MohamedSalah-13/backup-manager-starter/issues/2)).
 - **File backups:** a locked file, or one that changes size while being read, fails the whole run
   ([#3](https://github.com/MohamedSalah-13/backup-manager-starter/issues/3)).
 - **MySQL over JDBC:** the dump is not a single consistent snapshot when the database is written
@@ -517,8 +545,7 @@ can be restored at all.
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **Restorability:** a manifest beside every backup so the catalog can be rebuilt, locked-file
-   handling, consistent JDBC dumps.
+1. **Restorability:** locked-file handling, consistent JDBC dumps.
 2. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
    encryption format v2.
 3. **Release readiness:** license, CI, integration tests, a first published release.
