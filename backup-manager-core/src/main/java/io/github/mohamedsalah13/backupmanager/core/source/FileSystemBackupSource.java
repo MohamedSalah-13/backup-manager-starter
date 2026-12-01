@@ -5,6 +5,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.BackupSource;
 import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -26,6 +27,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -42,6 +44,20 @@ import java.util.Set;
 public class FileSystemBackupSource implements BackupSource {
 
     private static final Logger log = LoggerFactory.getLogger(FileSystemBackupSource.class);
+
+    /** Entry names, one per line, of files that could not be read and were left out. */
+    public static final String ATTR_SKIPPED = "skippedFiles";
+    public static final String ATTR_SKIPPED_COUNT = "skippedFileCount";
+    /** Entry names of files that changed while being read and were padded to their listed size. */
+    public static final String ATTR_INCOMPLETE = "incompleteFiles";
+    public static final String ATTR_INCOMPLETE_COUNT = "incompleteFileCount";
+    /** Set when more files were left out than the two lists above have room to name. */
+    public static final String ATTR_LIST_TRUNCATED = "unreadFileListTruncated";
+
+    /** The catalog is rewritten on every change, so the lists it carries stay bounded. */
+    static final int MAX_LISTED = 500;
+
+    private static final byte[] ZEROS = new byte[8192];
 
     private final List<Path> roots = new ArrayList<>();
     private final Set<String> excludePatterns = new LinkedHashSet<>();
@@ -151,8 +167,23 @@ public class FileSystemBackupSource implements BackupSource {
                     ctx.getJobName());
         }
 
+        // A file the base backup could not read has an old modification time, so the
+        // timestamp test alone would never pick it up again. Take those by name.
+        Set<String> retry = Set.of();
+        if (since != null) {
+            BackupRecord base = ctx.getBaseRecord().orElseThrow();
+            if (Boolean.parseBoolean(base.getAttributes().get(ATTR_LIST_TRUNCATED))) {
+                log.info("The base backup of job '{}' left out more files than it could list;"
+                        + " archiving everything this time", ctx.getJobName());
+                since = null;
+            } else {
+                retry = new HashSet<>(namesIn(base, ATTR_SKIPPED));
+                retry.addAll(namesIn(base, ATTR_INCOMPLETE));
+            }
+        }
+
         List<PathMatcher> excludes = compileExcludes();
-        long[] counters = new long[2]; // files, bytes
+        Tally tally = new Tally();
 
         TarArchiveOutputStream tar = new TarArchiveOutputStream(out);
         // Names and sizes in real trees routinely exceed the 1988-era TAR limits.
@@ -161,23 +192,167 @@ public class FileSystemBackupSource implements BackupSource {
 
         for (Path root : roots) {
             ctx.checkCancelled();
-            archiveRoot(ctx, tar, root, since, excludes, counters);
+            archiveRoot(ctx, tar, root, since, retry, excludes, tally);
         }
 
         tar.finish();
         // The engine owns the underlying stream, so the trailer is flushed but not closed.
         tar.flush();
 
-        ctx.putAttribute("fileCount", String.valueOf(counters[0]));
-        ctx.putAttribute("byteCount", String.valueOf(counters[1]));
+        ctx.putAttribute("fileCount", String.valueOf(tally.files));
+        ctx.putAttribute("byteCount", String.valueOf(tally.bytes));
         if (since != null) {
             ctx.putAttribute("changesSince", since.toString());
         }
-        log.info("Archived {} files ({} bytes) for job '{}'", counters[0], counters[1], ctx.getJobName());
+        tally.recordOn(ctx);
+        log.info("Archived {} files ({} bytes) for job '{}'", tally.files, tally.bytes, ctx.getJobName());
+        if (!tally.skipped.isEmpty() || !tally.incomplete.isEmpty()) {
+            log.warn("Job '{}': {} file(s) could not be read and were left out, {} changed while being"
+                            + " read and are incomplete. The next incremental or differential run"
+                            + " takes them again.",
+                    ctx.getJobName(), tally.skipped.size(), tally.incomplete.size());
+        }
+    }
+
+    private static List<String> namesIn(BackupRecord record, String attribute) {
+        String value = record.getAttributes().get(attribute);
+        return value == null || value.isBlank() ? List.of() : List.of(value.split("\n"));
+    }
+
+    /**
+     * Opens a file for archiving. Overridable so a subclass can read from a snapshot
+     * instead of the live file; the stream is closed by the caller.
+     */
+    protected InputStream openForReading(Path file) throws IOException {
+        return Files.newInputStream(file);
+    }
+
+    /**
+     * Writes one file as a TAR entry of exactly {@code attrs.size()} bytes.
+     *
+     * <p>A TAR header states the size before the content follows, so the entry has to be
+     * given that many bytes whatever the file does meanwhile. The first block is therefore
+     * read before the header is written: a file that cannot be opened, or opens but cannot
+     * be read — a mandatory lock on Windows — is left out cleanly rather than archived as
+     * zeros that a restore would write over the real file. Past that point a file that
+     * shrinks or stops being readable is padded with zeros and reported, which is what GNU
+     * tar does and keeps every later entry readable; a file that grows is cut at the size
+     * it had when it was listed.
+     */
+    private void archiveFile(TarArchiveOutputStream tar, Path file, String entryName,
+                             BasicFileAttributes attrs, Tally tally) throws IOException {
+        long size = attrs.size();
+        byte[] buffer = tally.buffer;
+
+        InputStream opened;
+        try {
+            opened = openForReading(file);
+        } catch (IOException e) {
+            tally.skip(entryName, file, e);
+            return;
+        }
+        try (InputStream in = opened) {
+            int first;
+            try {
+                first = readBlock(in, buffer, (int) Math.min(buffer.length, size));
+            } catch (IOException e) {
+                tally.skip(entryName, file, e);
+                return;
+            }
+
+            TarArchiveEntry entry = new TarArchiveEntry(file.toFile(), entryName);
+            entry.setSize(size);
+            entry.setModTime(attrs.lastModifiedTime().toMillis());
+            tar.putArchiveEntry(entry);
+            tar.write(buffer, 0, first);
+
+            long written = first;
+            String problem = null;
+            while (written < size) {
+                int read;
+                try {
+                    // Only the read is guarded: a failure to write the archive itself
+                    // must still fail the run.
+                    read = in.read(buffer, 0, (int) Math.min(buffer.length, size - written));
+                } catch (IOException e) {
+                    problem = e.getMessage();
+                    break;
+                }
+                if (read < 0) {
+                    problem = "the file shrank while it was being read";
+                    break;
+                }
+                tar.write(buffer, 0, read);
+                written += read;
+            }
+            if (written < size) {
+                log.warn("{} is incomplete in this backup, {} of {} bytes read: {}",
+                        file, written, size, problem);
+                tally.incomplete.add(entryName);
+                for (long missing = size - written; missing > 0; ) {
+                    int chunk = (int) Math.min(ZEROS.length, missing);
+                    tar.write(ZEROS, 0, chunk);
+                    missing -= chunk;
+                }
+            }
+            tar.closeArchiveEntry();
+        }
+        tally.files++;
+        tally.bytes += size;
+    }
+
+    /** Reads until {@code wanted} bytes are in the buffer or the stream ends. */
+    private static int readBlock(InputStream in, byte[] buffer, int wanted) throws IOException {
+        int total = 0;
+        while (total < wanted) {
+            int read = in.read(buffer, total, wanted - total);
+            if (read < 0) {
+                break;
+            }
+            total += read;
+        }
+        return total;
+    }
+
+    /** What one run archived and what it had to leave out. */
+    private static final class Tally {
+
+        final byte[] buffer = new byte[64 * 1024];
+        final List<String> skipped = new ArrayList<>();
+        final List<String> incomplete = new ArrayList<>();
+        long files;
+        long bytes;
+
+        void skip(String entryName, Path file, IOException cause) {
+            log.warn("Leaving {} out of this backup, it could not be read: {}", file, cause.getMessage());
+            skipped.add(entryName);
+        }
+
+        /**
+         * Puts the names on the record, both for whoever reads the history and for the next
+         * chained run, which takes these files again whatever their modification time says.
+         */
+        void recordOn(BackupContext ctx) {
+            if (!skipped.isEmpty()) {
+                ctx.putAttribute(ATTR_SKIPPED_COUNT, String.valueOf(skipped.size()));
+                ctx.putAttribute(ATTR_SKIPPED, listed(skipped));
+            }
+            if (!incomplete.isEmpty()) {
+                ctx.putAttribute(ATTR_INCOMPLETE_COUNT, String.valueOf(incomplete.size()));
+                ctx.putAttribute(ATTR_INCOMPLETE, listed(incomplete));
+            }
+            if (skipped.size() > MAX_LISTED || incomplete.size() > MAX_LISTED) {
+                ctx.putAttribute(ATTR_LIST_TRUNCATED, "true");
+            }
+        }
+
+        private static String listed(List<String> names) {
+            return String.join("\n", names.subList(0, Math.min(names.size(), MAX_LISTED)));
+        }
     }
 
     private void archiveRoot(BackupContext ctx, TarArchiveOutputStream tar, Path root,
-                             Instant since, List<PathMatcher> excludes, long[] counters)
+                             Instant since, Set<String> retry, List<PathMatcher> excludes, Tally tally)
             throws IOException {
 
         // Entry names are prefixed with the root's folder name so several roots can be
@@ -214,37 +389,29 @@ public class FileSystemBackupSource implements BackupSource {
                     log.debug("Skipping {} ({} bytes exceeds the configured limit)", file, attrs.size());
                     return FileVisitResult.CONTINUE;
                 }
-                if (since != null && !attrs.lastModifiedTime().toInstant().isAfter(since)) {
+                String entryName = entryName(file);
+                boolean unchanged = since != null && !attrs.lastModifiedTime().toInstant().isAfter(since);
+                if (unchanged && !retry.contains(entryName)) {
                     return FileVisitResult.CONTINUE;
                 }
 
-                String entryName = rootLabel + "/" + root.relativize(file).toString().replace('\\', '/');
-                TarArchiveEntry entry = new TarArchiveEntry(file.toFile(), entryName);
-                entry.setSize(attrs.size());
-                entry.setModTime(attrs.lastModifiedTime().toMillis());
-
-                tar.putArchiveEntry(entry);
-                try (InputStream in = Files.newInputStream(file)) {
-                    in.transferTo(tar);
-                } catch (IOException e) {
-                    // A file locked by another process should not sink the whole run.
-                    log.warn("Could not read {}: {}", file, e.getMessage());
-                }
-                tar.closeArchiveEntry();
-
-                counters[0]++;
-                counters[1] += attrs.size();
-                if (counters[0] % 200 == 0) {
+                long before = tally.files;
+                archiveFile(tar, file, entryName, attrs, tally);
+                if (tally.files != before && tally.files % 200 == 0) {
                     ctx.report(BackupPhase.DUMPING,
-                            "Archived " + counters[0] + " files", counters[1], -1);
+                            "Archived " + tally.files + " files", tally.bytes, -1);
                 }
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
             public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                log.warn("Skipping unreadable path {}: {}", file, exc.getMessage());
+                tally.skip(entryName(file), file, exc);
                 return FileVisitResult.CONTINUE;
+            }
+
+            private String entryName(Path path) {
+                return rootLabel + "/" + root.relativize(path).toString().replace('\\', '/');
             }
 
             @Override
