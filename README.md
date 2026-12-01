@@ -325,6 +325,30 @@ Database sources support `FULL` only (a logical dump is always a complete snapsh
 source supports all three. When an incremental backup is requested and no base backup exists, it
 is promoted to `FULL` automatically.
 
+An incremental or differential job should end its chain regularly. `fullEvery(n)` makes every
+n-th run a full backup:
+
+```java
+BackupJob.builder("documents")
+        .source(new FileSystemBackupSource(Path.of("C:/MyApp/documents")))
+        .destination(new LocalStorageProvider("disk", Path.of("D:/backups/docs")))
+        .defaultType(BackupType.INCREMENTAL)
+        .fullEvery(7)                       // one full backup, then six increments
+        .retention(RetentionRule.keepLast(14))
+        .build();
+```
+
+```yaml
+backup:
+  jobs:
+    user-documents:
+      type: INCREMENTAL
+      full-every: 7
+```
+
+Without it the job extends a single chain for ever: every backup stays restorable, but
+retention can never delete anything in that chain.
+
 ### Retention policies
 
 ```java
@@ -373,6 +397,12 @@ One failing destination gives the status `PARTIAL` and keeps the copies that suc
 With `keepLast=7`, a week of failures will not evict the last good backup. Retention rules
 combine as a union of what to **keep**, so enabling another rule can only delete less, never
 more.
+
+### Retention never breaks a chain
+
+A backup that a kept incremental or differential backup still restores through is never deleted,
+whatever the policy selects — including a custom `RetentionPolicy`. A chain is removed as a whole
+once no kept backup depends on it.
 
 ### Verification after storing
 
@@ -423,13 +453,15 @@ readable.
 
 ## Tests
 
-126 tests, including:
+137 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
 - A consistent SQLite snapshot while an uncommitted transaction is open
 - SQL splitting with `DELIMITER` and semicolons inside strings and comments
 - One destination failing, every destination failing, incremental chains, corruption detection
+- Retention with incremental chains: the base of a kept backup survives, and a finished chain is
+  pruned as a whole
 
 ```bash
 mvn test
@@ -459,12 +491,9 @@ Sonatype, or use a domain you own instead. None of this is needed for internal u
 
 ## Known limitations
 
-These come from a code review and are tracked as issues. The first two affect whether a backup
+These come from a code review and are tracked as issues. The first one affects whether a backup
 can be restored at all.
 
-- **Incremental and differential backups with retention:** the retention policy can delete the
-  full backup that later backups depend on, leaving them unrestorable. Use `FULL` backups until
-  [#1](https://github.com/MohamedSalah-13/backup-manager-starter/issues/1) is fixed.
 - **The catalog is local only:** restoring needs `catalog.json`, which lives on the machine being
   backed up. Keep a copy of the `storageRoot` folder somewhere else
   ([#2](https://github.com/MohamedSalah-13/backup-manager-starter/issues/2)).
@@ -488,8 +517,8 @@ can be restored at all.
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **Restorability:** chain-aware retention, a manifest beside every backup so the catalog can be
-   rebuilt, locked-file handling, consistent JDBC dumps.
+1. **Restorability:** a manifest beside every backup so the catalog can be rebuilt, locked-file
+   handling, consistent JDBC dumps.
 2. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
    encryption format v2.
 3. **Release readiness:** license, CI, integration tests, a first published release.

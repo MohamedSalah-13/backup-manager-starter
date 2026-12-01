@@ -35,6 +35,7 @@ public final class BackupJob {
     private final RetentionPolicy retention;
     private final Schedule schedule;
     private final BackupType defaultType;
+    private final int fullEvery;
     private final String pathPrefix;
     private final boolean verifyAfterStore;
     private final boolean enabled;
@@ -53,6 +54,7 @@ public final class BackupJob {
         this.retention = b.retention;
         this.schedule = b.schedule;
         this.defaultType = b.defaultType;
+        this.fullEvery = b.fullEvery;
         this.pathPrefix = b.pathPrefix;
         this.verifyAfterStore = b.verifyAfterStore;
         this.enabled = b.enabled;
@@ -100,6 +102,14 @@ public final class BackupJob {
 
     public BackupType getDefaultType() {
         return defaultType;
+    }
+
+    /**
+     * How often an incremental or differential job takes a full backup instead: every
+     * {@code n}-th run. Zero means never, which leaves one chain growing for ever.
+     */
+    public int getFullEvery() {
+        return fullEvery;
     }
 
     /** Folder inside each destination that this job's artifacts go into. */
@@ -150,6 +160,7 @@ public final class BackupJob {
         private RetentionPolicy retention = RetentionPolicies.keepLast(10);
         private Schedule schedule = Schedule.manual();
         private BackupType defaultType = BackupType.FULL;
+        private int fullEvery;
         private String pathPrefix;
         private boolean verifyAfterStore = true;
         private boolean enabled = true;
@@ -238,6 +249,20 @@ public final class BackupJob {
 
         public Builder defaultType(BackupType type) {
             this.defaultType = type != null ? type : BackupType.FULL;
+            return this;
+        }
+
+        /**
+         * Makes every {@code runs}-th backup a full one, so an incremental or differential
+         * chain ends and retention can prune the chain before it. With {@code fullEvery(7)}
+         * a daily incremental job takes one full backup a week.
+         *
+         * <p>Without it the job keeps extending a single chain: every backup stays
+         * restorable, but nothing in the chain can ever be deleted. Zero, the default,
+         * turns the limit off; it has no effect on a job whose backups are all full.
+         */
+        public Builder fullEvery(int runs) {
+            this.fullEvery = Math.max(0, runs);
             return this;
         }
 

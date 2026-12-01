@@ -12,6 +12,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 import io.github.mohamedsalah13.backupmanager.core.model.StoredLocation;
+import io.github.mohamedsalah13.backupmanager.core.retention.ChainGuard;
 import io.github.mohamedsalah13.backupmanager.core.util.Checksums;
 import io.github.mohamedsalah13.backupmanager.core.util.CountingOutputStream;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
@@ -154,7 +155,14 @@ public class BackupEngine {
             initDestinations(job);
 
             BackupRecord baseRecord = resolveBaseRecord(job, type).orElse(null);
-            if (type.requiresChain() && baseRecord == null) {
+            if (type.requiresChain() && baseRecord != null && isFullBackupDue(job)) {
+                // Ending the chain here is what lets retention prune the previous one.
+                log.info("Job '{}' takes a FULL backup every {} runs; this run starts a new chain",
+                        job.getName(), job.getFullEvery());
+                baseRecord = null;
+                type = BackupType.FULL;
+                record.setType(BackupType.FULL);
+            } else if (type.requiresChain() && baseRecord == null) {
                 log.info("No base backup for job '{}'; promoting this run to FULL", job.getName());
                 type = BackupType.FULL;
                 record.setType(BackupType.FULL);
@@ -398,13 +406,48 @@ public class BackupEngine {
                 : catalog.findLatestSuccessful(job.getName());
     }
 
-    /** Deletes what the policy selects, on every destination, then drops the catalog entry. */
+    /**
+     * True once the job has taken {@code fullEvery - 1} chained backups since its last full
+     * one, so the next run has to be a full backup.
+     */
+    private boolean isFullBackupDue(BackupJob job) {
+        int fullEvery = job.getFullEvery();
+        if (fullEvery <= 0 || catalog == null) {
+            return false;
+        }
+        Optional<BackupRecord> lastFull = catalog.findLatestFull(job.getName());
+        if (lastFull.isEmpty()) {
+            return false;
+        }
+        Instant anchor = lastFull.get().getStartedAt();
+        long chainedSince = catalog.findByJob(job.getName()).stream()
+                .filter(r -> r.getStatus().isRestorable())
+                .filter(r -> r.getStartedAt().isAfter(anchor))
+                .count();
+        return chainedSince >= fullEvery - 1;
+    }
+
+    /**
+     * Deletes what the policy selects, on every destination, then drops the catalog entry.
+     *
+     * <p>Whatever the policy selects, a backup that a kept one still restores through is
+     * left alone: see {@link ChainGuard}.
+     */
     public int applyRetention(BackupJob job) {
         if (catalog == null || job.getRetention() == null) {
             return 0;
         }
         List<BackupRecord> existing = catalog.findByJob(job.getName());
-        List<BackupRecord> doomed = job.getRetention().selectForDeletion(existing, clock);
+        List<BackupRecord> selected = job.getRetention().selectForDeletion(existing, clock);
+        List<BackupRecord> doomed = ChainGuard.withoutNeededBases(existing, selected);
+
+        int spared = selected.size() - doomed.size();
+        if (spared > 0) {
+            log.info("Retention: keeping {} backup(s) of job '{}' that newer backups restore through{}",
+                    spared, job.getName(),
+                    job.getFullEvery() > 0 ? "" : "; set fullEvery(...) on the job so chains end"
+                            + " and old backups can be pruned");
+        }
         if (doomed.isEmpty()) {
             return 0;
         }
