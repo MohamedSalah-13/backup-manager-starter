@@ -1,33 +1,124 @@
 # Backup Manager
 
-![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.4-6DB33F?logo=springboot&logoColor=white) ![JavaFX](https://img.shields.io/badge/JavaFX-21-1F6FB2) ![MySQL](https://img.shields.io/badge/MySQL-backup-4479A1?logo=mysql&logoColor=white) ![Storage](https://img.shields.io/badge/Storage-S3%20·%20Drive%20·%20Dropbox-FF9900)
+A pluggable backup and restore library for Java, JavaFX and Spring Boot applications.
 
-مكتبة نسخ احتياطي قابلة للإضافة كـ plugin لمشاريع Java و JavaFX و Spring Boot.
+![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.4-6DB33F?logo=springboot&logoColor=white)
+![JavaFX](https://img.shields.io/badge/JavaFX-21-2E7DAF?logo=java&logoColor=white)
+![Maven](https://img.shields.io/badge/Maven-3.9+-C71A36?logo=apachemaven&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL_·_MariaDB-backup-4479A1?logo=mysql&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
+![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
+![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 
-تعمل النواة في أي تطبيق Java عادي بدون Spring، ومع Spring Boot تُضبط بالكامل من
-`application.yml`. كل ما يخص النسخ الاحتياطي في مكان واحد: مصادر، ضغط، تشفير، جدولة،
-سياسات احتفاظ، تحقق، استعادة، وواجهات JavaFX جاهزة.
+**English** | [العربية](README.ar.md)
 
----
+## About
 
-## المحتويات
+Backup Manager puts everything an application needs for backups in one dependency: sources,
+compression, encryption, scheduling, retention, verification, restore, and ready-made JavaFX
+screens.
 
-| الموديول | الغرض | التبعيات الثقيلة |
+It is built for applications that have to back themselves up — a desktop program installed on a
+customer's machine, or a Spring Boot service — rather than for servers managed by an
+administrator with cron and shell scripts. The core runs in any plain Java application without
+Spring; with Spring Boot it is configured entirely from `application.yml`.
+
+> **Status:** `1.0.0-SNAPSHOT`, not yet published to a Maven repository. Read
+> [Known limitations](#known-limitations) before relying on it for real data.
+
+## Features
+
+**Sources**
+- MySQL / MariaDB through `mysqldump`, or through pure JDBC when no client tools are installed
+- SQLite (consistent snapshot with `VACUUM INTO`), H2 and Derby
+- Files and folders, with exclude globs and full, incremental and differential backups
+
+**Destinations**
+- Local folder or network share
+- Amazon S3 and S3-compatible services (MinIO, R2, B2), with multipart upload
+- Google Drive and Dropbox
+- Several destinations per job; one failing destination gives `PARTIAL`, not `FAILED`
+
+**Pipeline**
+- Compression: gzip, bzip2, zip, or none
+- Encryption: AES-256-GCM in independently sealed chunks, from a password or a raw key
+- SHA-256 checksum of the stored bytes, re-verified by downloading every stored copy
+- Retries, cooperative cancellation, progress callbacks and listeners
+
+**Scheduling and retention**
+- Cron expressions, fixed interval, daily, hourly and weekly schedules, with a pinned time zone
+- Retention by count, by age, grandfather-father-son (daily / weekly / monthly / yearly), and a
+  minimum-kept floor
+
+**Restore**
+- Restore a specific backup or the latest one, to the original target or a different one
+- Falls back to the next stored copy when one destination is unreachable
+- `testRestore` reads and decodes a backup end to end without writing anything
+
+**Integrations**
+- Spring Boot starter: auto-configuration, YAML binding, health indicator and Actuator endpoint
+- JavaFX: dashboard, history and schedule-editor panes, plus bindable progress properties
+
+## What's New
+
+No release has been tagged yet. Recent changes on `main`:
+
+**New**
+- Two runnable examples that need no external setup: a JavaFX desktop application and a
+  Spring Boot service.
+
+**Improved**
+- A job with `enabled: false` is no longer created at all, so a cloud job can stay in the
+  configuration until its credentials exist without requiring its SDK.
+- Coordinates moved to the `io.github.mohamedsalah13` namespace.
+
+**Fixed**
+- A Spring application no longer fails to start when an optional module (MySQL, S3, Google
+  Drive, Dropbox) is absent from the classpath.
+
+## Tech Stack
+
+| Area | Technology |
+|---|---|
+| Language and build | Java 21, Maven 3.9+ |
+| Core | SLF4J 2.0, Jackson 2.18, Apache Commons Compress 1.27 |
+| Spring | Spring Boot 3.4 (auto-configuration, Actuator) |
+| Desktop UI | JavaFX 21 (`provided` scope) |
+| Cloud storage | AWS SDK for Java 2.29, Google Drive API v3, Dropbox SDK 7.0 |
+| Tests | JUnit 5.11, AssertJ 3.26 |
+
+### Modules
+
+| Module | Purpose | Heavy dependencies |
 |---|---|---|
-| `backup-manager-core` | المحرك، الأنابيب، التشفير، الجدولة، الاحتفاظ، التخزين المحلي | لا شيء (SLF4J + Jackson + commons-compress) |
-| `backup-manager-db-mysql` | MySQL / MariaDB عبر `mysqldump` أو JDBC | اختيارية |
-| `backup-manager-db-file` | SQLite / H2 / Derby | اختيارية |
-| `backup-manager-storage-s3` | S3 وأي خدمة متوافقة (MinIO، R2، B2) | AWS SDK |
+| `backup-manager-core` | Engine, pipeline, encryption, scheduling, retention, local storage | None (SLF4J + Jackson + commons-compress) |
+| `backup-manager-db-mysql` | MySQL / MariaDB through `mysqldump` or JDBC | Optional |
+| `backup-manager-db-file` | SQLite / H2 / Derby | Optional |
+| `backup-manager-storage-s3` | S3 and compatible services | AWS SDK |
 | `backup-manager-storage-gdrive` | Google Drive | Google API Client |
 | `backup-manager-storage-dropbox` | Dropbox | Dropbox SDK |
-| `backup-manager-spring-boot-starter` | ضبط تلقائي + `application.yml` + Actuator | Spring Boot |
-| `backup-manager-javafx` | شاشات جاهزة | JavaFX (`provided`) |
+| `backup-manager-spring-boot-starter` | Auto-configuration + `application.yml` + Actuator | Spring Boot |
+| `backup-manager-javafx` | Ready-made screens | JavaFX (`provided`) |
 
-خذ النواة فقط، وأضف ما تحتاجه. لا شيء يُفرض عليك.
+Take the core, add what you need. Nothing else is forced on you.
 
----
+## Getting Started
 
-## التثبيت
+### Requirements
+
+- JDK 21
+- Maven 3.9 or newer
+
+### Build
+
+The artifacts are not published yet, so install them into your local Maven repository first:
+
+```bash
+mvn clean install
+```
+
+### Add the dependency
 
 ```xml
 <dependency>
@@ -37,7 +128,7 @@
 </dependency>
 ```
 
-ثم أضف ما يلزم مشروعك:
+Then add the modules your project needs:
 
 ```xml
 <dependency>
@@ -52,36 +143,27 @@
 </dependency>
 ```
 
-للبناء محلياً:
+### Run the examples
 
-```bash
-mvn clean install
-```
+Two ready-to-run projects with no external setup. Details are in
+[examples/README.md](examples/README.md) (Arabic).
 
----
+After `mvn clean install`, run either one **from inside its own folder**. The command fails from
+the root with `-pl`; the examples README explains why.
 
-## أمثلة تعمل فوراً
-
-مشروعان جاهزان بدون أي إعداد خارجي — تفاصيلهما في [examples/README.md](examples/README.md).
-
-بعد `mvn install` أعلاه، شغّل أياً منهما **من داخل مجلده** (الأمر يفشل من الجذر مع `-pl`،
-والسبب مشروح في README الأمثلة):
-
-تطبيق سطح مكتب JavaFX (SQLite + شاشات جاهزة + استعادة):
+JavaFX desktop application (SQLite + ready-made screens + restore):
 
 ```bash
 cd examples/desktop-javafx && mvn javafx:run
 ```
 
-خدمة Spring Boot مضبوطة بالكامل من `application.yml`:
+Spring Boot service configured entirely from `application.yml`:
 
 ```bash
 cd examples/spring-boot-service && mvn spring-boot:run
 ```
 
----
-
-## الاستخدام في تطبيق Java / JavaFX عادي
+### Use it in a plain Java / JavaFX application
 
 ```java
 BackupManager manager = BackupManager.builder()
@@ -98,22 +180,44 @@ BackupManager manager = BackupManager.builder()
                 .build())
         .build();
 
-manager.start();                          // يبدأ الجدولة
-BackupRecord record = manager.backupNow("main-db");   // تشغيل فوري
-manager.restore(record.getId());          // استعادة
+manager.start();                                      // starts the scheduler
+BackupRecord record = manager.backupNow("main-db");   // run now
+manager.restore(record.getId());                      // restore
 ```
 
-أغلقه عند إنهاء التطبيق:
+Close it when the application shuts down:
 
 ```java
 manager.close();
 ```
 
----
+### JavaFX screens
 
-## الاستخدام مع Spring Boot
+```java
+FxBackupService service = new FxBackupService(manager);
 
-أضف الـ starter، ثم اضبط كل شيء من `application.yml`:
+TabPane tabs = new TabPane(
+        new Tab("Overview", new BackupDashboardPane(manager)),
+        new Tab("History", new BackupHistoryPane(service)),
+        new Tab("Schedule", new ScheduleEditorPane(job.getSchedule())));
+```
+
+`FxBackupService` publishes everything through `Platform.runLater`, so properties bind directly:
+
+```java
+progressBar.progressProperty().bind(service.progressProperty());
+statusLabel.textProperty().bind(service.statusMessageProperty());
+runButton.disableProperty().bind(service.runningProperty());
+```
+
+`ScheduleEditorPane` shows the **next five actual run times** while you edit — the quickest way
+to catch a wrong cron expression before a month of missing backups does.
+
+## Configuration
+
+### Spring Boot
+
+Add the starter:
 
 ```xml
 <dependency>
@@ -122,6 +226,8 @@ manager.close();
     <version>1.0.0-SNAPSHOT</version>
 </dependency>
 ```
+
+Then configure everything in `application.yml`. Keep passwords in environment variables:
 
 ```yaml
 backup:
@@ -176,7 +282,7 @@ backup:
         keep-last: 20
 ```
 
-`BackupManager` يصبح bean عادي:
+`BackupManager` becomes an ordinary bean:
 
 ```java
 @Service
@@ -196,130 +302,103 @@ public class ReportService {
 
 ### Actuator
 
-مع `spring-boot-actuator` على الـ classpath:
+With `spring-boot-actuator` on the classpath:
 
-- `GET /actuator/health` → مدخل `backup` يصبح `DOWN` إذا فشل آخر تشغيل **أو** إذا مضى
-  على آخر نسخة ناجحة أكثر من `backup.actuator.stale-after` (افتراضياً يومان)
-- `GET /actuator/backup` → حالة كل مهمة
-- `GET /actuator/backup/{job}` → سجل المهمة
-- `POST /actuator/backup/{job}` → تشغيل نسخة الآن
+- `GET /actuator/health` → the `backup` entry turns `DOWN` when the last run failed **or** when
+  the last successful backup is older than `backup.actuator.stale-after` (two days by default)
+- `GET /actuator/backup` → status of every job
+- `GET /actuator/backup/{job}` → history of one job
+- `POST /actuator/backup/{job}` → run a backup now
 
-> نقطة النهاية تُشغّل نسخاً احتياطية، فاعرضها على منفذ إدارة محمي فقط.
-> الاستعادة غير متاحة عبر HTTP عمداً.
+> The endpoint triggers backups, so expose it only on a protected management port.
+> Restore is deliberately not available over HTTP.
 
----
+### Backup types
 
-## واجهات JavaFX
-
-```java
-FxBackupService service = new FxBackupService(manager);
-
-TabPane tabs = new TabPane(
-        new Tab("نظرة عامة", new BackupDashboardPane(manager)),
-        new Tab("السجل", new BackupHistoryPane(service)),
-        new Tab("الجدولة", new ScheduleEditorPane(job.getSchedule())));
-```
-
-`FxBackupService` ينشر كل شيء عبر `Platform.runLater`، فتربط الخصائص مباشرة:
-
-```java
-progressBar.progressProperty().bind(service.progressProperty());
-statusLabel.textProperty().bind(service.statusMessageProperty());
-runButton.disableProperty().bind(service.runningProperty());
-```
-
-`ScheduleEditorPane` يعرض **المواعيد الخمسة القادمة فعلياً** أثناء التعديل — أسرع طريقة
-لاكتشاف تعبير cron خاطئ قبل أن يكتشفه غياب النسخ بعد شهر.
-
----
-
-## القرارات التصميمية المهمة
-
-### التشفير: AES-256-GCM على شكل chunks
-
-`CipherOutputStream` مع GCM غير مناسب للنسخ الاحتياطي: الوسم يُتحقق منه في النهاية فقط،
-فملف بحجم عدة جيجابايت يجب تحميله كاملاً في الذاكرة أو الوثوق به أعمى — وبعض إصدارات JDK
-تبتلع فشل الوسم تماماً.
-
-هنا يُختم كل chunk بحجم 1 ميجابايت على حدة:
-- استهلاك ذاكرة ثابت مهما كبر الملف
-- التلف يُكتشف داخل chunk واحد
-- علامة نهاية صريحة تكشف الملفات المبتورة (رفع فشل في منتصفه)
-- الترويسة و رقم الـ chunk يدخلان في AAD → العبث بالترويسة أو إعادة ترتيب الـ chunks يُكتشف
-
-اشتقاق المفتاح: PBKDF2-HMAC-SHA256 بـ 210,000 تكرار (توصية OWASP). عدد التكرارات يُخزَّن
-في الملف، فرفع الافتراضي لاحقاً لا يُعطّل النسخ القديمة.
-
-> **إذا ضاعت كلمة المرور فالنسخ غير قابلة للاسترجاع — بالتصميم.** خزّنها منفصلة عن النسخ.
-
-### النسخ المرحلي قبل الرفع
-
-الملف يُكتب محلياً أولاً ثم يُرفع. الأسباب:
-- الـ checksum معروف قبل نشر أي شيء
-- الوجهة الثانية تكلّف نسخة إضافية، لا عملية dump إضافية على قاعدة البيانات
-- فشل الرفع يُعاد بدون لمس قاعدة البيانات مرة أخرى
-
-### الوجهات المتعددة لا تُسقط بعضها
-
-فشل وجهة واحدة يعطي الحالة `PARTIAL` مع الاحتفاظ بالنسخ الناجحة، لا `FAILED`.
-لتغيير ذلك: `requireAllDestinations(true)`.
-
-### التشغيلات الفاشلة لا تستهلك حصة الاحتفاظ
-
-مع `keepLast=7`، أسبوع من الفشل لن يطرد آخر نسخة سليمة. وسياسات الاحتفاظ تعمل باتحاد ما
-تريد **الإبقاء** عليه، فتفعيل قاعدة إضافية لا يمكن أن يحذف أكثر — فقط أقل.
-
-### التحقق بعد التخزين
-
-مفعّل افتراضياً: يعيد تنزيل كل نسخة مخزّنة ويقارن الـ checksum. هذا هو الفرق بين
-"استدعاء الرفع رجع بنجاح" و"البايتات موجودة فعلاً وصحيحة". يكلّف تنزيلاً كاملاً لكل وجهة —
-عطّله بـ `verifyAfterStore(false)` للملفات الضخمة على وصلات محدودة.
-
-### MySQL بدون أدوات مثبتة
-
-`Strategy.AUTO` يبحث عن `mysqldump`، وإن لم يجده يولّد نفس الـ dump عبر JDBC خالص.
-هذا ما يجعل المكتبة تعمل على جهاز عميل مثبَّت من MSI بدون أدوات MySQL.
-
-كلمات المرور لا تُمرَّر أبداً كوسيط سطر أوامر (مرئية في قائمة العمليات لكل مستخدم) —
-بل عبر ملف خيارات بصلاحيات المالك فقط.
-
-### SQLite: لا تنسخ الملف مباشرة
-
-نسخ ملف `.db` أثناء الكتابة يعطي نسخة غير متسقة، ومع WAL فإن آخر التغييرات في ملف منفصل
-يفوته النسخ الساذج. المكتبة تستخدم `VACUUM INTO` الذي يكتب نسخة متسقة ومكتملة
-بينما تبقى القاعدة مفتوحة للقراءة.
-
----
-
-## أنواع النسخ
-
-| النوع | المحتوى | الاستعادة |
+| Type | Content | Restore |
 |---|---|---|
-| `FULL` | كل شيء | مستقلة |
-| `INCREMENTAL` | ما تغيّر منذ آخر نسخة | تُعيد تشغيل السلسلة كاملة |
-| `DIFFERENTIAL` | ما تغيّر منذ آخر `FULL` | تحتاج الـ FULL + هذه |
+| `FULL` | Everything | Standalone |
+| `INCREMENTAL` | What changed since the last backup | Replays the whole chain |
+| `DIFFERENTIAL` | What changed since the last `FULL` | Needs the `FULL` plus this one |
 
-مصادر قواعد البيانات تدعم `FULL` فقط (الـ dump المنطقي دائماً لقطة كاملة).
-مصدر الملفات يدعم الثلاثة. إذا طُلبت نسخة تزايدية ولا توجد نسخة أساس، تُرقّى تلقائياً إلى `FULL`.
+Database sources support `FULL` only (a logical dump is always a complete snapshot). The file
+source supports all three. When an incremental backup is requested and no base backup exists, it
+is promoted to `FULL` automatically.
 
----
-
-## سياسات الاحتفاظ
+### Retention policies
 
 ```java
 RetentionRule.keepLast(10)
 RetentionRule.maxAgeDays(90)
-RetentionRule.gfs(7, 4, 12, 3)   // 7 يومية، 4 أسبوعية، 12 شهرية، 3 سنوية
+RetentionRule.gfs(7, 4, 12, 3)   // 7 daily, 4 weekly, 12 monthly, 3 yearly
 RetentionRule.keepLast(5).setMaxAge(Duration.ofDays(30)).setMinimumKept(3)
 ```
 
-`minimumKept` أرضية تُطبَّق أخيراً — لا يمكن لأي قاعدة أخرى النزول تحتها.
+`minimumKept` is a floor applied last — no other rule can go below it.
 
----
+## Design decisions
 
-## التوسّع
+### Encryption: AES-256-GCM in chunks
 
-كل شيء خلف واجهة. لإضافة وجهة تخزين جديدة (FTP، SFTP، Azure Blob):
+`CipherOutputStream` with GCM is a poor fit for backups: the tag is only verified at the very
+end, so a multi-gigabyte file has to be fully buffered or blindly trusted, and some JDK versions
+swallow a tag failure entirely.
+
+Here every 1 MiB chunk is sealed on its own:
+- Memory use stays flat however large the file is
+- Corruption is caught within one chunk
+- An explicit end marker catches files cut short by a failed upload
+- The header and the chunk index are part of the AAD, so header tampering and chunk reordering
+  are detected
+
+Key derivation: PBKDF2-HMAC-SHA256 with 210,000 iterations. The iteration count is stored in the
+file, so raising the default later does not break old backups.
+
+> **If the password is lost, the backups cannot be recovered — by design.** Store it separately
+> from the backups.
+
+### Staging before upload
+
+The file is written locally first and then uploaded:
+- The checksum is known before anything is published
+- A second destination costs one more copy, not one more dump of the database
+
+### Destinations do not take each other down
+
+One failing destination gives the status `PARTIAL` and keeps the copies that succeeded, not
+`FAILED`. To change that: `requireAllDestinations(true)`.
+
+### Failed runs do not consume the retention quota
+
+With `keepLast=7`, a week of failures will not evict the last good backup. Retention rules
+combine as a union of what to **keep**, so enabling another rule can only delete less, never
+more.
+
+### Verification after storing
+
+On by default: every stored copy is downloaded again and its checksum compared. That is the
+difference between "the upload call returned" and "the bytes are really there and correct". It
+costs a full download per destination — turn it off with `verifyAfterStore(false)` for very large
+files on metered links.
+
+### MySQL without installed tools
+
+`Strategy.AUTO` looks for `mysqldump`, and when it is not found produces the dump through pure
+JDBC. That is what lets the library work on a customer machine installed from an MSI with no
+MySQL tools.
+
+Passwords are never passed as a command-line argument (visible to every user in the process
+list); they go through an options file instead.
+
+### SQLite: never copy the file directly
+
+Copying a `.db` file while it is being written gives an inconsistent copy, and with WAL the most
+recent changes live in a separate file that a naive copy misses. The library uses `VACUUM INTO`,
+which writes a consistent, complete copy while the database stays open for reading.
+
+## Extending
+
+Everything sits behind an interface. To add a storage destination (FTP, SFTP, Azure Blob):
 
 ```java
 public class SftpStorageProvider implements StorageProvider {
@@ -332,46 +411,88 @@ public class SftpStorageProvider implements StorageProvider {
 }
 ```
 
-ثم `.destination(new SftpStorageProvider(...))`. المحرك لا يحتاج أي تعديل.
+Then `.destination(new SftpStorageProvider(...))`. The engine needs no change.
 
-لإضافة مصدر جديد (PostgreSQL، MongoDB) نفّذ `BackupSource` — الواجهة متماثلة عمداً:
-`dump` تكتب الحمولة، و`restore` تقرأها. الضغط والتشفير والـ checksum والتوزيع
-والاحتفاظ كلها مسؤولية المحرك.
+To add a source (PostgreSQL, MongoDB) implement `BackupSource`. The interface is deliberately
+symmetric: `dump` writes the payload and `restore` reads it back. Compression, encryption,
+checksums, fan-out and retention are the engine's job.
 
-لإضافة ضاغط: نفّذ `Compressor` وسجّله بـ `Compressors.register(...)` عند بدء التطبيق —
-المعرّف المخزَّن في السجل هو ما يُستخدم عند الاستعادة، فالنسخ القديمة تبقى قابلة للقراءة.
+To add a compressor: implement `Compressor` and register it with `Compressors.register(...)` at
+application start. The id stored in the record is what a restore uses, so old backups stay
+readable.
 
----
+## Tests
 
-## التغطية الاختبارية
-
-111 اختباراً، منها:
-- دورة تشفير كاملة على 5 ميجابايت، كلمة مرور خاطئة، عبث بالبايتات، عبث بالترويسة، ملف مبتور
-- 18 اختبار cron يشمل النطاقات الملتفة، `L`، الانتقال الصيفي، أسماء الأيام والشهور
-- نسخ واستعادة فعليان لقواعد SQLite و H2 حقيقية بصفوف حقيقية
-- لقطة SQLite متسقة أثناء وجود معاملة غير مُثبتة مفتوحة
-- تقطيع SQL مع `DELIMITER` وفواصل منقوطة داخل النصوص والتعليقات
-- فشل وجهة واحدة، فشل كل الوجهات، سلاسل تزايدية، كشف التلف
+126 tests, including:
+- A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
+- 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
+- Real backup and restore of actual SQLite and H2 databases with real rows
+- A consistent SQLite snapshot while an uncommitted transaction is open
+- SQL splitting with `DELIMITER` and semicolons inside strings and comments
+- One destination failing, every destination failing, incremental chains, corruption detection
 
 ```bash
 mvn test
 ```
 
----
+The cloud storage modules, the JavaFX module and the MySQL source against a real server have no
+automated tests yet ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
 
-## ملاحظات تشغيلية
+## Operational notes
 
-**النشر على Maven Central:** النطاق `io.github.mohamedsalah13` يحتاج إثبات ملكية حساب GitHub
-المطابق أثناء توثيق الـ namespace. الـ groupId يسقط الشرطة من `MohamedSalah-13` لأن أسماء الـ
-packages في Java لا تقبلها — راجع ذلك مع Sonatype، أو استخدم نطاقاً تملكه بدلاً منه.
-للاستخدام الداخلي عبر `mvn install` لا شيء من هذا يلزم.
+**Test the restore, not only the backup.** A backup nobody has read is a hypothesis, not a safety
+net. `manager.testRestore(recordId, progress)` reads the file and fully decrypts it without
+writing anything — run it regularly.
 
-**اختبر الاستعادة، لا النسخ فقط.** نسخة احتياطية لم يقرأها أحد ليست شبكة أمان بل فرضية.
-`manager.testRestore(recordId, progress)` يقرأ الملف ويفك تشفيره كاملاً بدون كتابة أي شيء —
-شغّله دورياً.
+**The work directory** (`storageRoot/work`) needs room for the largest file the biggest job
+produces, and it holds unencrypted data while a job runs. It is cleared when the application
+starts, in case of an earlier crash.
 
-**مجلد العمل** (`storageRoot/work`) يحتاج مساحة تكفي أكبر ملف تنتجه أضخم مهمة، ويحتوي
-نصاً غير مشفَّر أثناء التشغيل. يُنظَّف عند بدء التطبيق تحسباً لتعطّل سابق.
+**Time zone:** pin `zone` in the schedule when backups have to follow a specific business
+calendar rather than the server settings.
 
-**المنطقة الزمنية:** ثبّت `zone` في الجدولة إذا كانت النسخ يجب أن تتوافق مع تقويم عمل
-محدد بدل إعدادات الخادم.
+**Publishing to Maven Central:** the `io.github.mohamedsalah13` namespace requires proving
+ownership of the matching GitHub account during namespace verification. The groupId drops the
+hyphen from `MohamedSalah-13` because Java package names do not allow one — check that with
+Sonatype, or use a domain you own instead. None of this is needed for internal use through
+`mvn install`.
+
+## Known limitations
+
+These come from a code review and are tracked as issues. The first two affect whether a backup
+can be restored at all.
+
+- **Incremental and differential backups with retention:** the retention policy can delete the
+  full backup that later backups depend on, leaving them unrestorable. Use `FULL` backups until
+  [#1](https://github.com/MohamedSalah-13/backup-manager-starter/issues/1) is fixed.
+- **The catalog is local only:** restoring needs `catalog.json`, which lives on the machine being
+  backed up. Keep a copy of the `storageRoot` folder somewhere else
+  ([#2](https://github.com/MohamedSalah-13/backup-manager-starter/issues/2)).
+- **File backups:** a locked file, or one that changes size while being read, fails the whole run
+  ([#3](https://github.com/MohamedSalah-13/backup-manager-starter/issues/3)).
+- **MySQL over JDBC:** the dump is not a single consistent snapshot when the database is written
+  to during the backup ([#4](https://github.com/MohamedSalah-13/backup-manager-starter/issues/4)).
+  The `mysqldump` path has not been verified against MariaDB's client tools
+  ([#5](https://github.com/MohamedSalah-13/backup-manager-starter/issues/5)).
+- **Retries** repeat the whole run, including the dump, rather than only the failed upload
+  ([#6](https://github.com/MohamedSalah-13/backup-manager-starter/issues/6)).
+- **The same job can run twice at once**, and the job `timeout` setting is not enforced
+  ([#7](https://github.com/MohamedSalah-13/backup-manager-starter/issues/7),
+  [#8](https://github.com/MohamedSalah-13/backup-manager-starter/issues/8)).
+- **JavaFX screens are English only**
+  ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
+- **No license file yet**, so the code cannot legally be reused by others
+  ([#9](https://github.com/MohamedSalah-13/backup-manager-starter/issues/9)).
+
+## Roadmap
+
+The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
+
+1. **Restorability:** chain-aware retention, a manifest beside every backup so the catalog can be
+   rebuilt, locked-file handling, consistent JDBC dumps.
+2. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
+   encryption format v2.
+3. **Release readiness:** license, CI, integration tests, a first published release.
+4. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
+   staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.
+5. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
