@@ -128,6 +128,15 @@ where the copy was actually found, because the path a manifest recorded can be s
 destination stores absolute paths). The envelope has a `formatVersion`; bump it only when an
 older reader would misread the file.
 
+**An unreadable file never fails a file backup** (`FileSystemBackupSource.archiveFile`). A TAR
+header states the size before the content, so the first block is read *before* the header is
+written: a file that cannot be opened or read is skipped cleanly instead of being archived as
+zeros that a restore would write over the real file. After the header, a short read is padded
+with zeros and reported. Only reads are guarded; a failure to write the archive must still fail
+the run. Skipped and incomplete names go on the record as attributes, and the next chained run
+takes them again by name, because their old modification time would otherwise hide them for
+ever.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 

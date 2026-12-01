@@ -431,6 +431,22 @@ MySQL tools.
 Passwords are never passed as a command-line argument (visible to every user in the process
 list); they go through an options file instead.
 
+### Files that cannot be read
+
+A file locked by another program, or one that changes while it is being read, does not fail a file
+backup:
+
+- A file that cannot be opened or read is left out. Its name goes on the record
+  (`skippedFiles`, `skippedFileCount`) and into the log.
+- A file that shrinks, or stops being readable part-way, is padded with zeros to the size it was
+  listed with and recorded as `incompleteFiles`. This is what GNU tar does, and it keeps every
+  later file in the archive readable. A file that grows is cut at its listed size.
+- The next incremental or differential run takes both kinds again, whatever their modification
+  time says, so a file locked on Monday is not silently missing until the next full backup.
+
+A backup with skipped files still reports `SUCCESS`. Check `record.getAttributes()` if every file
+matters.
+
 ### SQLite: never copy the file directly
 
 Copying a `.db` file while it is being written gives an inconsistent copy, and with WAL the most
@@ -464,7 +480,7 @@ readable.
 
 ## Tests
 
-149 tests, including:
+158 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
@@ -473,6 +489,8 @@ readable.
 - One destination failing, every destination failing, incremental chains, corruption detection
 - Retention with incremental chains: the base of a kept backup survives, and a finished chain is
   pruned as a whole
+- File backups with a file locked by a real Windows lock, a file that shrinks, grows or fails
+  part-way, and a skipped file picked up by the next incremental run
 - Losing the catalog, rebuilding it from the destination and restoring — including an encrypted
   incremental chain, and a backup disk that came back under a different path
 
@@ -525,8 +543,6 @@ Sonatype, or use a domain you own instead. None of this is needed for internal u
 
 These come from a code review and are tracked as issues.
 
-- **File backups:** a locked file, or one that changes size while being read, fails the whole run
-  ([#3](https://github.com/MohamedSalah-13/backup-manager-starter/issues/3)).
 - **MySQL over JDBC:** the dump is not a single consistent snapshot when the database is written
   to during the backup ([#4](https://github.com/MohamedSalah-13/backup-manager-starter/issues/4)).
   The `mysqldump` path has not been verified against MariaDB's client tools
@@ -545,7 +561,7 @@ These come from a code review and are tracked as issues.
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **Restorability:** locked-file handling, consistent JDBC dumps.
+1. **Restorability:** consistent JDBC dumps.
 2. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
    encryption format v2.
 3. **Release readiness:** license, CI, integration tests, a first published release.
