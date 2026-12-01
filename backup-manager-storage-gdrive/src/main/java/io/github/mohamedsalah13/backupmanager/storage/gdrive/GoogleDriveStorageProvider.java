@@ -184,6 +184,13 @@ public class GoogleDriveStorageProvider implements StorageProvider {
             return List.of();
         }
 
+        // Entries are reported as folder/name, the form every other backend uses and one
+        // resolveFileId() accepts. A bare id would hide the file's name from the caller,
+        // which is how a manifest is told apart from the artifact beside it.
+        String folderPath = (prefix == null || prefix.isBlank())
+                ? ""
+                : prefix.replace('\\', '/').replaceAll("^/+|/+$", "") + "/";
+
         List<RemoteEntry> entries = new ArrayList<>();
         String pageToken = null;
         do {
@@ -197,7 +204,7 @@ public class GoogleDriveStorageProvider implements StorageProvider {
             for (File file : result.getFiles()) {
                 boolean isFolder = FOLDER_MIME.equals(file.getMimeType());
                 entries.add(new RemoteEntry(
-                        file.getId(),
+                        folderPath + file.getName(),
                         file.getSize() != null ? file.getSize() : 0L,
                         file.getModifiedTime() != null
                                 ? Instant.ofEpochMilli(file.getModifiedTime().getValue()) : null,

@@ -119,6 +119,15 @@ engine, not in a policy: it has to hold for a custom `RetentionPolicy` too. `ful
 what ends a chain so the previous one can be pruned as a whole; without it an incremental job
 never deletes anything.
 
+**Every artifact has a manifest beside it** (`<artifact>.manifest.json`, see `BackupManifest`),
+written by `BackupEngine.publishManifests` after verification and removed with the artifact. It
+is what lets `CatalogRebuilder` rebuild the catalog from a destination alone. Two things it
+depends on: `StorageProvider.list` must report a path whose last segment is the stored file's
+real name and which `fetch`/`exists` accept, and a rebuild always rewrites a record's location to
+where the copy was actually found, because the path a manifest recorded can be stale (a local
+destination stores absolute paths). The envelope has a `formatVersion`; bump it only when an
+older reader would misread the file.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 

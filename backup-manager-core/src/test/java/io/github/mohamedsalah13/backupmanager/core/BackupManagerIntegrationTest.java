@@ -1,5 +1,7 @@
 package io.github.mohamedsalah13.backupmanager.core;
 
+import io.github.mohamedsalah13.backupmanager.core.catalog.BackupManifest;
+import io.github.mohamedsalah13.backupmanager.core.catalog.CatalogRebuilder;
 import io.github.mohamedsalah13.backupmanager.core.compress.Bzip2Compressor;
 import io.github.mohamedsalah13.backupmanager.core.compress.GzipCompressor;
 import io.github.mohamedsalah13.backupmanager.core.compress.NoCompression;
@@ -13,6 +15,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 import io.github.mohamedsalah13.backupmanager.core.model.RetentionRule;
 import io.github.mohamedsalah13.backupmanager.core.source.FileSystemBackupSource;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
+import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -204,8 +207,15 @@ class BackupManagerIntegrationTest {
 
         assertThat(record.getStatus()).isEqualTo(BackupStatus.SUCCESS);
         assertThat(record.availableLocations()).hasSize(2);
-        assertThat(Files.list(backupDir.resolve("files")).count()).isEqualTo(1);
-        assertThat(Files.list(secondDir.resolve("files")).count()).isEqualTo(1);
+        // Each destination holds the artifact and, beside it, the manifest that describes it.
+        for (Path destination : List.of(backupDir, secondDir)) {
+            try (var files = Files.list(destination.resolve("files"))) {
+                assertThat(files.map(p -> p.getFileName().toString()))
+                        .containsExactlyInAnyOrder(
+                                record.getFileName(),
+                                record.getFileName() + BackupManifest.SUFFIX);
+            }
+        }
     }
 
     @Test
@@ -261,6 +271,7 @@ class BackupManagerIntegrationTest {
 
         assertThat(manager.history("files")).hasSize(2);
         assertThat(listArtifacts()).hasSize(2);
+        assertThat(listManifests()).hasSize(2);
     }
 
     @Test
@@ -359,6 +370,148 @@ class BackupManagerIntegrationTest {
     }
 
     @Test
+    void rebuildsTheCatalogFromTheDestinationAfterItIsLost() throws IOException {
+        Path restoreTarget = temp.resolve("restored-after-loss");
+        managerWith(jobBuilder().build());
+        BackupRecord original = manager.backupNow("files");
+        loseTheCatalog();
+
+        managerWith(jobBuilder()
+                .source(new FileSystemBackupSource(sourceDir).restoreTo(restoreTarget))
+                .build());
+        assertThat(manager.history("files")).isEmpty();
+
+        CatalogRebuilder.Result result = manager.importFromDestinations("files");
+
+        assertThat(result.imported()).isEqualTo(1);
+        assertThat(result.problems()).isEmpty();
+        BackupRecord rebuilt = manager.history("files").get(0);
+        assertThat(rebuilt.getId()).isEqualTo(original.getId());
+        assertThat(rebuilt.getChecksum()).isEqualTo(original.getChecksum());
+
+        manager.restore(rebuilt.getId());
+        assertThat(Files.readString(restoreTarget.resolve("source/nested/notes.txt")))
+                .isEqualTo("nested note");
+    }
+
+    @Test
+    void rebuildsAnEncryptedIncrementalChain() throws IOException {
+        Path restoreTarget = temp.resolve("restored-chain-after-loss");
+        String password = "correct horse battery staple";
+        managerWith(jobBuilder().encryptWithPassword(password).build());
+
+        manager.backupNow("files", BackupType.FULL, null);
+        sleep(1100);
+        Files.writeString(sourceDir.resolve("late-arrival.txt"), "arrived after the full backup");
+        BackupRecord incremental = manager.backupNow("files", BackupType.INCREMENTAL, null);
+
+        assertThat(listManifests()).hasSize(2);
+        for (Path manifest : listManifests()) {
+            // Stored in the clear beside an encrypted artifact, so it must give nothing away.
+            assertThat(Files.readString(manifest)).doesNotContain(password);
+        }
+        loseTheCatalog();
+
+        managerWith(jobBuilder()
+                .source(new FileSystemBackupSource(sourceDir).restoreTo(restoreTarget))
+                .encryptWithPassword(password)
+                .build());
+        assertThat(manager.importFromDestinations("files").imported()).isEqualTo(2);
+
+        manager.restore(incremental.getId());
+        Path restoredRoot = restoreTarget.resolve("source");
+        assertThat(restoredRoot.resolve("invoices.txt")).exists();
+        assertThat(Files.readString(restoredRoot.resolve("late-arrival.txt")))
+                .isEqualTo("arrived after the full backup");
+    }
+
+    @Test
+    void rebuildFindsBackupsOnADestinationThatMoved() throws IOException {
+        Path restoreTarget = temp.resolve("restored-from-moved-disk");
+        managerWith(jobBuilder().build());
+        BackupRecord original = manager.backupNow("files");
+        loseTheCatalog();
+
+        // The backup disk comes back somewhere else, as it does under a new drive letter.
+        // The local destination recorded an absolute path, which no longer exists.
+        Path movedDir = temp.resolve("backups-on-another-drive");
+        Files.move(backupDir, movedDir);
+
+        managerWith(BackupJob.builder("files")
+                .source(new FileSystemBackupSource(sourceDir).restoreTo(restoreTarget))
+                .destination(new LocalStorageProvider("disk", movedDir))
+                .build());
+        assertThat(manager.importFromDestinations("files").imported()).isEqualTo(1);
+
+        manager.restore(original.getId());
+        assertThat(restoreTarget.resolve("source/invoices.txt")).exists();
+    }
+
+    @Test
+    void rebuildAddsTheCopyFoundOnASecondDestination() throws IOException {
+        Path secondDir = Files.createDirectories(temp.resolve("second"));
+        managerWith(jobBuilder().destination(new LocalStorageProvider("second", secondDir)).build());
+        manager.backupNow("files");
+        loseTheCatalog();
+
+        managerWith(jobBuilder().destination(new LocalStorageProvider("second", secondDir)).build());
+        CatalogRebuilder.Result result = manager.importFromDestinations("files");
+
+        assertThat(result.imported()).isEqualTo(1);
+        assertThat(result.updated()).isEqualTo(1);
+        assertThat(manager.history("files")).hasSize(1);
+        assertThat(manager.history("files").get(0).availableLocations()).hasSize(2);
+    }
+
+    @Test
+    void rebuildLeavesAnIntactCatalogAlone() {
+        managerWith(jobBuilder().build());
+        manager.backupNow("files");
+
+        CatalogRebuilder.Result result = manager.importFromDestinations();
+
+        assertThat(result.imported()).isZero();
+        assertThat(result.updated()).isZero();
+        assertThat(result.unchanged()).isEqualTo(1);
+        assertThat(manager.history("files")).hasSize(1);
+    }
+
+    @Test
+    void rebuildSkipsAManifestWhoseArtifactIsGone() throws IOException {
+        managerWith(jobBuilder().build());
+        manager.backupNow("files");
+        loseTheCatalog();
+        for (Path artifact : listArtifacts()) {
+            Files.delete(artifact);
+        }
+
+        managerWith(jobBuilder().build());
+        CatalogRebuilder.Result result = manager.importFromDestinations("files");
+
+        assertThat(result.imported()).isZero();
+        assertThat(result.skipped()).isEqualTo(1);
+        assertThat(result.hasProblems()).isTrue();
+        assertThat(manager.history("files")).isEmpty();
+    }
+
+    @Test
+    void aBackupWithoutAManifestStillRestoresFromTheCatalog() throws IOException {
+        Path restoreTarget = temp.resolve("restored-without-manifest");
+        managerWith(jobBuilder()
+                .source(new FileSystemBackupSource(sourceDir).restoreTo(restoreTarget))
+                .build());
+        BackupRecord record = manager.backupNow("files");
+        // As for every backup taken before manifests existed.
+        for (Path manifest : listManifests()) {
+            Files.delete(manifest);
+        }
+
+        manager.restore(record.getId());
+
+        assertThat(restoreTarget.resolve("source/invoices.txt")).exists();
+    }
+
+    @Test
     void promotesAnIncrementalToFullWhenNoBaseExists() {
         managerWith(jobBuilder().build());
 
@@ -429,6 +582,7 @@ class BackupManagerIntegrationTest {
 
         assertThat(manager.history("files")).isEmpty();
         assertThat(listArtifacts()).isEmpty();
+        assertThat(listManifests()).isEmpty();
     }
 
     @Test
@@ -461,10 +615,26 @@ class BackupManagerIntegrationTest {
 
     private List<Path> listArtifacts() {
         try (var files = Files.list(backupDir.resolve("files"))) {
-            return files.toList();
+            return files.filter(p -> !BackupManifest.isManifest(p.getFileName().toString())).toList();
         } catch (IOException e) {
             return List.of();
         }
+    }
+
+    private List<Path> listManifests() {
+        try (var files = Files.list(backupDir.resolve("files"))) {
+            return files.filter(p -> BackupManifest.isManifest(p.getFileName().toString())).toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    /** What a dead disk takes with it: the catalog, its spare copy and the work folder. */
+    private void loseTheCatalog() throws IOException {
+        manager.close();
+        manager = null;
+        FileNames.deleteQuietly(managerRoot);
+        Files.createDirectories(managerRoot);
     }
 
     private static void sleep(long millis) {

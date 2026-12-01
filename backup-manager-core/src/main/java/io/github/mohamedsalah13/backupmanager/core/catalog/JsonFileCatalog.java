@@ -3,12 +3,8 @@ package io.github.mohamedsalah13.backupmanager.core.catalog;
 import io.github.mohamedsalah13.backupmanager.core.api.BackupCatalog;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,13 +41,7 @@ public class JsonFileCatalog implements BackupCatalog {
 
     public JsonFileCatalog(Path file) {
         this.file = file.toAbsolutePath().normalize();
-        this.mapper = new ObjectMapper()
-                .registerModule(new JavaTimeModule())
-                .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-                .enable(SerializationFeature.INDENT_OUTPUT)
-                // Tolerate records written by a newer build that added fields.
-                .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .setSerializationInclusion(JsonInclude.Include.NON_NULL);
+        this.mapper = BackupManifest.newMapper();
         load();
     }
 
