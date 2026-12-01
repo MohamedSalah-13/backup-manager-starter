@@ -154,6 +154,12 @@ public class BackupProperties {
         /** {@code FULL}, {@code INCREMENTAL} or {@code DIFFERENTIAL}. */
         private String type = "FULL";
 
+        /**
+         * Makes every n-th run of an incremental or differential job a full backup, so the
+         * chain ends and retention can prune the one before it. Zero never forces one.
+         */
+        private int fullEvery;
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -272,6 +278,14 @@ public class BackupProperties {
 
         public void setType(String type) {
             this.type = type;
+        }
+
+        public int getFullEvery() {
+            return fullEvery;
+        }
+
+        public void setFullEvery(int fullEvery) {
+            this.fullEvery = fullEvery;
         }
     }
 

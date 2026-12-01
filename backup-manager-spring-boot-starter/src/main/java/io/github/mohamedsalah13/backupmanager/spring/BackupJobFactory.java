@@ -58,6 +58,7 @@ public class BackupJobFactory {
                 .schedule(createSchedule(props.getSchedule()))
                 .retention(createRetention(props.getRetention()))
                 .defaultType(parseType(props.getType()))
+                .fullEvery(props.getFullEvery())
                 .verifyAfterStore(props.isVerifyAfterStore())
                 .requireAllDestinations(props.isRequireAllDestinations())
                 .enabled(props.isEnabled())

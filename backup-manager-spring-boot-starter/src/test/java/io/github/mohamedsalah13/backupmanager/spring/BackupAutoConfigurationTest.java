@@ -5,6 +5,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
+import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 import io.github.mohamedsalah13.backupmanager.core.source.FileSystemBackupSource;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import org.junit.jupiter.api.BeforeEach;
@@ -97,6 +98,19 @@ class BackupAutoConfigurationTest {
                     assertThat(job.getRetention().describe())
                             .contains("gfs=7/4/0/0")
                             .contains("maxAge");
+                });
+    }
+
+    @Test
+    void bindsTheBackupTypeAndFullEvery() {
+        runner.withPropertyValues(fileJobProperties("docs"))
+                .withPropertyValues(
+                        "backup.jobs.docs.type=INCREMENTAL",
+                        "backup.jobs.docs.full-every=7")
+                .run(context -> {
+                    BackupJob job = context.getBean(BackupManager.class).getJob("docs").orElseThrow();
+                    assertThat(job.getDefaultType()).isEqualTo(BackupType.INCREMENTAL);
+                    assertThat(job.getFullEvery()).isEqualTo(7);
                 });
     }
 

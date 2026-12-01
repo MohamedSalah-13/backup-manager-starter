@@ -303,6 +303,62 @@ class BackupManagerIntegrationTest {
     }
 
     @Test
+    void retentionNeverDeletesABackupThatAKeptOneDependsOn() throws IOException {
+        Path restoreTarget = temp.resolve("restored-after-retention");
+        managerWith(jobBuilder()
+                .source(new FileSystemBackupSource(sourceDir).restoreTo(restoreTarget))
+                .defaultType(BackupType.INCREMENTAL)
+                .retention(RetentionRule.keepLast(2).setMinimumKept(0))
+                .build());
+
+        BackupRecord latest = null;
+        for (int i = 1; i <= 4; i++) {
+            Files.writeString(sourceDir.resolve("added-" + i + ".txt"), "run " + i);
+            latest = manager.backupNow("files");
+            sleep(1100);
+        }
+
+        // keepLast(2) on its own would drop the full backup both kept increments replay from.
+        manager.restore(latest.getId());
+
+        Path restoredRoot = restoreTarget.resolve("source");
+        assertThat(restoredRoot.resolve("invoices.txt")).exists();
+        assertThat(restoredRoot.resolve("added-1.txt")).exists();
+        assertThat(restoredRoot.resolve("added-4.txt")).exists();
+    }
+
+    @Test
+    void fullEveryEndsTheChainSoRetentionCanPruneTheOldOne() throws IOException {
+        Path restoreTarget = temp.resolve("restored-after-rotation");
+        managerWith(jobBuilder()
+                .source(new FileSystemBackupSource(sourceDir).restoreTo(restoreTarget))
+                .defaultType(BackupType.INCREMENTAL)
+                .fullEvery(2)
+                .retention(RetentionRule.keepLast(2).setMinimumKept(0))
+                .build());
+
+        List<BackupType> types = new java.util.ArrayList<>();
+        BackupRecord latest = null;
+        for (int i = 1; i <= 4; i++) {
+            Files.writeString(sourceDir.resolve("added-" + i + ".txt"), "run " + i);
+            latest = manager.backupNow("files");
+            types.add(latest.getType());
+            sleep(1100);
+        }
+
+        assertThat(types).containsExactly(
+                BackupType.FULL, BackupType.INCREMENTAL, BackupType.FULL, BackupType.INCREMENTAL);
+        // The first chain has no kept backup depending on it any more, so it went as a whole.
+        assertThat(manager.history("files")).hasSize(2);
+        assertThat(listArtifacts()).hasSize(2);
+
+        manager.restore(latest.getId());
+        Path restoredRoot = restoreTarget.resolve("source");
+        assertThat(restoredRoot.resolve("invoices.txt")).exists();
+        assertThat(restoredRoot.resolve("added-4.txt")).exists();
+    }
+
+    @Test
     void promotesAnIncrementalToFullWhenNoBaseExists() {
         managerWith(jobBuilder().build());
 

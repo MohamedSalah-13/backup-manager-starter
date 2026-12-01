@@ -112,6 +112,13 @@ codecs must be registered in `Compressors` or old artifacts become unreadable.
 more, never fewer. Failed runs do not consume the keep quota — otherwise a week of failures
 with `keepLast=7` evicts every good backup. `minimumKept` is a floor applied last.
 
+**Retention never breaks a chain.** A policy selects by age and count and knows nothing about
+`baseRecordId`, so `BackupEngine.applyRetention` passes every selection through `ChainGuard`,
+which drops any record a restorable survivor still restores through. Keep the guard in the
+engine, not in a policy: it has to hold for a custom `RetentionPolicy` too. `fullEvery(n)` is
+what ends a chain so the previous one can be pruned as a whole; without it an incremental job
+never deletes anything.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
