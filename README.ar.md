@@ -14,6 +14,7 @@
 [![CI](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml)
 ![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 [![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
+[![JitPack](https://jitpack.io/v/MohamedSalah-13/backup-manager-starter.svg)](https://jitpack.io/#MohamedSalah-13/backup-manager-starter)
 
 [English](README.md) | **العربية**
 
@@ -26,7 +27,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 العميل، أو خدمة Spring Boot — لا للسيرفرات التي يديرها مسؤول نظام بـ cron وسكربتات. النواة
 تعمل في أي تطبيق Java عادي بدون Spring، ومع Spring Boot تُضبط بالكامل من `application.yml`.
 
-> **الحالة:** `1.0.0-SNAPSHOT`، وغير منشورة بعد على أي مستودع Maven. اقرأ
+> **الحالة:** `0.1.0`، أول إصدار. قد تتغير الواجهة قبل 1.0. اقرأ
 > [القيود المعروفة](#القيود-المعروفة) قبل الاعتماد عليها مع بيانات حقيقية.
 
 ## الميزات
@@ -64,7 +65,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 
 ## ما الجديد
 
-لا يوجد إصدار معلَّم بـ tag بعد. آخر التغييرات على `main`:
+**0.1.0** هو أول إصدار، وكل ما يلي موجود فيه. والقائمة الكاملة في [CHANGELOG.md](CHANGELOG.md).
 
 **جديد**
 - مثالان يعملان بدون أي إعداد خارجي: تطبيق سطح مكتب JavaFX وخدمة Spring Boot.
@@ -128,9 +129,76 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 - JDK 21
 - Maven 3.9 أو أحدث
 
-### البناء
+### إضافة التبعية
 
-المكتبة غير منشورة بعد، فثبّتها أولاً في مستودع Maven المحلي:
+الإصدارات تُنشر عبر [JitPack](https://jitpack.io/#MohamedSalah-13/backup-manager-starter)، الذي يبني
+كل إصدار من الـ tag الخاص به على git. أضف مستودعه:
+
+<div dir="ltr">
+
+```xml
+<repositories>
+    <repository>
+        <id>jitpack.io</id>
+        <url>https://jitpack.io</url>
+    </repository>
+</repositories>
+```
+
+</div>
+
+ثم النواة:
+
+<div dir="ltr">
+
+```xml
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-core</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+</div>
+
+ثم ما يلزم مشروعك من الموديولات:
+
+<div dir="ltr">
+
+```xml
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-db-mysql</artifactId>
+    <version>0.1.0</version>
+</dependency>
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-javafx</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+</div>
+
+ومع Gradle:
+
+<div dir="ltr">
+
+```kotlin
+repositories {
+    maven("https://jitpack.io")
+}
+dependencies {
+    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.1.0")
+}
+```
+
+</div>
+
+JitPack يبني الإصدار عند أول طلب له، فأول تنزيل لإصدار جديد قد يأخذ بضع دقائق. والمكتبة ليست على
+Maven Central بعد.
+
+### البناء من المصدر
 
 <div dir="ltr">
 
@@ -140,38 +208,8 @@ mvn clean install
 
 </div>
 
-### إضافة التبعية
-
-<div dir="ltr">
-
-```xml
-<dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
-    <artifactId>backup-manager-core</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-</dependency>
-```
-
-</div>
-
-ثم أضف ما يلزم مشروعك:
-
-<div dir="ltr">
-
-```xml
-<dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
-    <artifactId>backup-manager-db-mysql</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-</dependency>
-<dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
-    <artifactId>backup-manager-javafx</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-</dependency>
-```
-
-</div>
+هذا يثبّت الموديولات في مستودع Maven المحلي تحت الـ groupId الخاص بها، `io.github.mohamedsalah13`،
+وبالإصدار المكتوب في `pom.xml`.
 
 ### تشغيل الأمثلة
 
@@ -276,9 +314,9 @@ runButton.disableProperty().bind(service.runningProperty());
 
 ```xml
 <dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-spring-boot-starter</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 

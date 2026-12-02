@@ -249,6 +249,13 @@ examples run with no external setup; see `examples/README.md`.
 `groupId` is `io.github.mohamedsalah13`; Java packages mirror it under
 `io.github.mohamedsalah13.backupmanager.*`. Keep the two in step if either ever changes.
 
+Releases go out through JitPack, which builds a git tag on first request (`jitpack.yml`) and
+serves each module as `com.github.MohamedSalah-13.backup-manager-starter:<artifactId>:<tag>`.
+Tags carry no `v` (`0.1.0`), because JitPack uses the tag as the version. A release is: set the
+version in every `pom.xml`, add its section to `CHANGELOG.md` and the README coordinates, merge,
+tag the merge commit, publish a GitHub Release, then move `main` to the next `-SNAPSHOT`. Every
+module gets a `-sources.jar` from the parent POM.
+
 Publishing to Maven Central under an `io.github.*` namespace requires proving control of the
 matching GitHub account. The account is `MohamedSalah-13`, and the groupId drops the hyphen
 because Java package names cannot contain one — expect to resolve that with Sonatype during

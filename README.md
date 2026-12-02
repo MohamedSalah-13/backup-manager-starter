@@ -12,6 +12,7 @@ A pluggable backup and restore library for Java, JavaFX and Spring Boot applicat
 [![CI](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml)
 ![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 [![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
+[![JitPack](https://jitpack.io/v/MohamedSalah-13/backup-manager-starter.svg)](https://jitpack.io/#MohamedSalah-13/backup-manager-starter)
 
 **English** | [العربية](README.ar.md)
 
@@ -26,7 +27,7 @@ customer's machine, or a Spring Boot service — rather than for servers managed
 administrator with cron and shell scripts. The core runs in any plain Java application without
 Spring; with Spring Boot it is configured entirely from `application.yml`.
 
-> **Status:** `1.0.0-SNAPSHOT`, not yet published to a Maven repository. Read
+> **Status:** `0.1.0`, the first release. The API may still change before 1.0. Read
 > [Known limitations](#known-limitations) before relying on it for real data.
 
 ## Features
@@ -65,7 +66,8 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 
 ## What's New
 
-No release has been tagged yet. Recent changes on `main`:
+**0.1.0** is the first release, and everything below is in it. The full list is in
+[CHANGELOG.md](CHANGELOG.md).
 
 **New**
 - Two runnable examples that need no external setup: a JavaFX desktop application and a
@@ -133,38 +135,67 @@ Take the core, add what you need. Nothing else is forced on you.
 - JDK 21
 - Maven 3.9 or newer
 
-### Build
+### Add the dependency
 
-The artifacts are not published yet, so install them into your local Maven repository first:
+Releases are served by [JitPack](https://jitpack.io/#MohamedSalah-13/backup-manager-starter), which
+builds each one from its git tag. Add its repository:
+
+```xml
+<repositories>
+    <repository>
+        <id>jitpack.io</id>
+        <url>https://jitpack.io</url>
+    </repository>
+</repositories>
+```
+
+Then the core:
+
+```xml
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-core</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+Then the modules your project needs:
+
+```xml
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-db-mysql</artifactId>
+    <version>0.1.0</version>
+</dependency>
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-javafx</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+With Gradle:
+
+```kotlin
+repositories {
+    maven("https://jitpack.io")
+}
+dependencies {
+    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.1.0")
+}
+```
+
+JitPack builds a version the first time anyone asks for it, so the first download of a new release
+can take a few minutes. The library is not on Maven Central yet.
+
+### Build from source
 
 ```bash
 mvn clean install
 ```
 
-### Add the dependency
-
-```xml
-<dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
-    <artifactId>backup-manager-core</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-</dependency>
-```
-
-Then add the modules your project needs:
-
-```xml
-<dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
-    <artifactId>backup-manager-db-mysql</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-</dependency>
-<dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
-    <artifactId>backup-manager-javafx</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
-</dependency>
-```
+This installs the modules in your local Maven repository under their own groupId,
+`io.github.mohamedsalah13`, at the version in `pom.xml`.
 
 ### Run the examples
 
@@ -244,9 +275,9 @@ Add the starter:
 
 ```xml
 <dependency>
-    <groupId>io.github.mohamedsalah13</groupId>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-spring-boot-starter</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 
