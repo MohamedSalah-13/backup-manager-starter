@@ -6,6 +6,12 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
+**Upgrading:** backups encrypted by 0.2.0 are in encryption format 2, which 0.1.0 cannot read.
+Update every machine that restores before relying on new backups. 0.2.0 reads backups written by
+0.1.0.
+
 ### Changed
 
 - **Encryption format 2.** Every chunk now carries a "last chunk" flag inside its authenticated
@@ -89,5 +95,6 @@ These are fixes to the code as it stood on GitHub before this release.
   ([#8](https://github.com/MohamedSalah-13/backup-manager-starter/issues/8)).
 - A Spring application failed to start when an optional module was absent from the classpath.
 
-[Unreleased]: https://github.com/MohamedSalah-13/backup-manager-starter/compare/0.1.0...HEAD
+[Unreleased]: https://github.com/MohamedSalah-13/backup-manager-starter/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/MohamedSalah-13/backup-manager-starter/releases/tag/0.2.0
 [0.1.0]: https://github.com/MohamedSalah-13/backup-manager-starter/releases/tag/0.1.0

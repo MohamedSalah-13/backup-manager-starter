@@ -27,7 +27,7 @@ customer's machine, or a Spring Boot service — rather than for servers managed
 administrator with cron and shell scripts. The core runs in any plain Java application without
 Spring; with Spring Boot it is configured entirely from `application.yml`.
 
-> **Status:** `0.1.0`, the first release. The API may still change before 1.0. Read
+> **Status:** `0.2.0`. The API may still change before 1.0. Read
 > [Known limitations](#known-limitations) before relying on it for real data.
 
 ## Features
@@ -66,8 +66,29 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 
 ## What's New
 
-**0.1.0** is the first release, and everything below is in it. The full list is in
-[CHANGELOG.md](CHANGELOG.md).
+The full list is in [CHANGELOG.md](CHANGELOG.md).
+
+### 0.2.0
+
+> **Upgrading:** backups encrypted by 0.2.0 use encryption format 2, which 0.1.0 cannot read.
+> Update every machine that restores before relying on new backups. 0.2.0 reads backups written
+> by 0.1.0.
+
+**Changed**
+- Encryption format 2: every chunk carries an authenticated "last chunk" flag, so a file cut at a
+  chunk boundary is rejected even with a forged end, and an empty backup still detects a wrong
+  password.
+- New password-encrypted backups use 600,000 PBKDF2 iterations, OWASP's figure for SHA-256.
+
+**Fixed**
+- On Windows, the file that hands the database password to `mysqldump` could be read by other
+  local users while the tool ran. Only its owner can now.
+- A database password containing `#` was cut short in that file and the login failed.
+- A corrupt iteration count in an encrypted file could hold a restore for hours.
+
+### 0.1.0
+
+The first release.
 
 **New**
 - Two runnable examples that need no external setup: a JavaFX desktop application and a
@@ -155,7 +176,7 @@ Then the core:
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-core</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -165,12 +186,12 @@ Then the modules your project needs:
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-db-mysql</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-javafx</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -181,7 +202,7 @@ repositories {
     maven("https://jitpack.io")
 }
 dependencies {
-    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.1.0")
+    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.2.0")
 }
 ```
 
@@ -277,7 +298,7 @@ Add the starter:
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-spring-boot-starter</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
