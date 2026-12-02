@@ -6,6 +6,22 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Encryption format 2.** Every chunk now carries a "last chunk" flag inside its authenticated
+  data, so a file cut at a chunk boundary is rejected even when an end marker is forged, nothing
+  may follow the last chunk, and an empty backup still detects a wrong password. Backups written
+  by 0.1.0 (format 1) still restore
+  ([#13](https://github.com/MohamedSalah-13/backup-manager-starter/issues/13)).
+- New password-encrypted backups use 600,000 PBKDF2-HMAC-SHA256 iterations, OWASP's figure for
+  SHA-256, instead of 210,000. The count is stored in each file, so older backups are unaffected
+  ([#13](https://github.com/MohamedSalah-13/backup-manager-starter/issues/13)).
+
+### Fixed
+
+- A corrupt iteration count in an encrypted file's header could hold a restore for hours before
+  failing. Counts above 10,000,000 are now refused before any key is derived.
+
 ## [0.1.0] - 2026-12-02
 
 The first release, published through [JitPack](https://jitpack.io/#MohamedSalah-13/backup-manager-starter).

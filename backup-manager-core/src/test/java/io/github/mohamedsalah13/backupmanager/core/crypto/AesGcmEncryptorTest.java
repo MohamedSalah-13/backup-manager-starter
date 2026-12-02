@@ -2,12 +2,16 @@ package io.github.mohamedsalah13.backupmanager.core.crypto;
 
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Base64;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -172,6 +176,160 @@ class AesGcmEncryptorTest {
         assertThatThrownBy(() -> AesGcmEncryptor.withKey(new byte[16]))
                 .isInstanceOf(BackupException.Configuration.class)
                 .hasMessageContaining("32 bytes");
+    }
+
+    // ------------------------------------------------ format 2 (issue #13)
+
+    /** Header length of a password-based artifact: magic, version, kdf, iterations, salt, nonce prefix, chunk size. */
+    private static final int PASSWORD_HEADER_BYTES = 5 + 1 + 1 + 4 + 1 + 16 + 8 + 4;
+    private static final int SMALL_CHUNK = 4096;
+
+    private static AesGcmEncryptor smallChunks(String password) {
+        return AesGcmEncryptor.withPassword(password.toCharArray(), 10_000, SMALL_CHUNK);
+    }
+
+    private static int iterationsIn(byte[] sealed) {
+        return ((sealed[7] & 0xFF) << 24) | ((sealed[8] & 0xFF) << 16) | ((sealed[9] & 0xFF) << 8) | (sealed[10] & 0xFF);
+    }
+
+    /** Where the first sealed chunk of a password-based artifact ends, in either format. */
+    private static int endOfFirstChunk(byte[] sealed) {
+        int frameStart = PASSWORD_HEADER_BYTES;
+        int lengthAt = sealed[5] == 1 ? frameStart : frameStart + 1;
+        int length = ((sealed[lengthAt] & 0xFF) << 24) | ((sealed[lengthAt + 1] & 0xFF) << 16)
+                | ((sealed[lengthAt + 2] & 0xFF) << 8) | (sealed[lengthAt + 3] & 0xFF);
+        return lengthAt + 4 + length;
+    }
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        byte[] joined = Arrays.copyOf(first, first.length + second.length);
+        System.arraycopy(second, 0, joined, first.length, second.length);
+        return joined;
+    }
+
+    @Test
+    void writesFormat2WithOwaspIterationsForSha256() throws Exception {
+        byte[] sealed = encrypt(AesGcmEncryptor.withPassword("pw"), "x".getBytes(StandardCharsets.UTF_8));
+
+        assertThat(sealed[5]).as("format version").isEqualTo((byte) 2);
+        assertThat(iterationsIn(sealed)).isEqualTo(600_000);
+    }
+
+    @Test
+    void aFileCutAtAChunkBoundaryIsRejectedWhateverEndIsPutBack() throws Exception {
+        AesGcmEncryptor encryptor = smallChunks("pw");
+        byte[] plaintext = new byte[3 * SMALL_CHUNK + 100];
+        new Random(3).nextBytes(plaintext);
+        byte[] sealed = encrypt(encryptor, plaintext);
+        byte[] firstChunkOnly = Arrays.copyOf(sealed, endOfFirstChunk(sealed));
+
+        // Format 1 accepted this: a zero-length frame was its end marker, and nothing authenticated it.
+        assertThatThrownBy(() -> decrypt(encryptor, concat(firstChunkOnly, new byte[4])))
+                .isInstanceOf(BackupException.Crypto.class);
+        assertThatThrownBy(() -> decrypt(encryptor, firstChunkOnly))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("truncated");
+    }
+
+    @Test
+    void aChunkRelabelledAsTheLastOneIsRejected() throws Exception {
+        AesGcmEncryptor encryptor = smallChunks("pw");
+        byte[] plaintext = new byte[2 * SMALL_CHUNK + 100];
+        new Random(5).nextBytes(plaintext);
+        byte[] sealed = encrypt(encryptor, plaintext);
+        assertThat(sealed[5]).isEqualTo((byte) 2);
+
+        // Keep the first chunk and mark it as the last: the mark is authenticated with the chunk.
+        byte[] forged = Arrays.copyOf(sealed, endOfFirstChunk(sealed));
+        forged[PASSWORD_HEADER_BYTES] = 1;
+
+        assertThatThrownBy(() -> decrypt(encryptor, forged))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("altered");
+    }
+
+    @Test
+    void anEmptyArtifactStillChecksThePassword() throws Exception {
+        byte[] sealed = encrypt(AesGcmEncryptor.withPassword("right"), new byte[0]);
+
+        assertThatThrownBy(() -> decrypt(AesGcmEncryptor.withPassword("wrong"), sealed))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("password is wrong");
+    }
+
+    @Test
+    void rejectsBytesAfterTheLastChunk() throws Exception {
+        AesGcmEncryptor encryptor = smallChunks("pw");
+        byte[] sealed = encrypt(encryptor, "data".getBytes(StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> decrypt(encryptor, concat(sealed, new byte[]{1, 2, 3})))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("after the last chunk");
+    }
+
+    @Test
+    @Timeout(value = 20, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void refusesAnImplausibleIterationCountBeforeDerivingAKey() throws Exception {
+        byte[] sealed = encrypt(smallChunks("pw"), "data".getBytes(StandardCharsets.UTF_8));
+        // The header is only authenticated once a key exists, so a corrupt count must be caught
+        // first: deriving with two billion iterations would hold the restore for hours.
+        sealed[7] = 0x7F;
+        sealed[8] = (byte) 0xFF;
+        sealed[9] = (byte) 0xFF;
+        sealed[10] = (byte) 0xFF;
+
+        assertThatThrownBy(() -> decrypt(smallChunks("pw"), sealed))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("iteration count");
+    }
+
+    // ------------------------------------ artifacts written in format 1
+
+    /** The plaintext of the format 1 fixtures, as they were written before format 2 existed. */
+    private static byte[] format1Plaintext() {
+        StringBuilder text = new StringBuilder();
+        for (int i = 1; i <= 400; i++) {
+            text.append("line ").append(i).append(" of a backup written in format 1\n");
+        }
+        return text.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] fixture(String name) throws IOException {
+        try (InputStream in = AesGcmEncryptorTest.class.getResourceAsStream("/crypto/" + name)) {
+            assertThat(in).as(name).isNotNull();
+            return Base64.getMimeDecoder().decode(in.readAllBytes());
+        }
+    }
+
+    @Test
+    void stillReadsArtifactsWrittenInFormat1() throws Exception {
+        byte[] withPassword = fixture("v1-password.b64");
+        byte[] withKey = fixture("v1-raw-key.b64");
+        byte[] empty = fixture("v1-password-empty.b64");
+        byte[] key = new byte[32];
+        for (int i = 0; i < key.length; i++) {
+            key[i] = (byte) i;
+        }
+
+        assertThat(withPassword[5]).isEqualTo((byte) 1);
+        assertThat(decrypt(AesGcmEncryptor.withPassword("v1-fixture-password"), withPassword))
+                .isEqualTo(format1Plaintext());
+        assertThat(decrypt(AesGcmEncryptor.withKey(key), withKey)).isEqualTo(format1Plaintext());
+        assertThat(decrypt(AesGcmEncryptor.withPassword("v1-fixture-password"), empty)).isEmpty();
+    }
+
+    @Test
+    void aFormat1ArtifactStillDetectsAWrongPasswordAndTampering() throws Exception {
+        byte[] withPassword = fixture("v1-password.b64");
+
+        assertThatThrownBy(() -> decrypt(AesGcmEncryptor.withPassword("not the password"), withPassword))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("password is wrong");
+
+        byte[] flipped = withPassword.clone();
+        flipped[flipped.length - 10] ^= 0x01;
+        assertThatThrownBy(() -> decrypt(AesGcmEncryptor.withPassword("v1-fixture-password"), flipped))
+                .isInstanceOf(BackupException.Crypto.class);
     }
 
     @Test

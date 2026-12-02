@@ -27,27 +27,40 @@ import java.util.Arrays;
  * <p>Plain {@code CipherOutputStream} is a poor fit for backups: GCM only verifies its tag
  * at the very end, so a multi-gigabyte artifact has to be fully buffered or fully trusted
  * before anything can be used, and some JDK versions swallow the tag failure entirely.
- * Sealing fixed-size chunks instead means corruption is caught within one chunk, memory
- * stays flat, and a truncated file is detected because the terminator is missing.
+ * Sealing fixed-size chunks instead means corruption is caught within one chunk and memory
+ * stays flat.
  *
- * <p>Wire format, all integers big-endian:
+ * <p>Wire format 2, written since 0.2.0, all integers big-endian:
  * <pre>
- *   "BMENC" | version(1) | kdfId(1) | iterations(4) | saltLen(1) | salt | noncePrefix(8) | chunkSize(4)
- *   repeated: cipherLen(4) | ciphertext+tag
- *   terminator: 0x00000000
+ *   "BMENC" | version(1)=2 | kdfId(1) | iterations(4) | saltLen(1) | salt | noncePrefix(8) | chunkSize(4)
+ *   repeated: last(1) | cipherLen(4) | ciphertext+tag
  * </pre>
  *
  * <p>The nonce for chunk <i>i</i> is the 8-byte per-file random prefix followed by <i>i</i>
- * as a 4-byte counter, so no nonce is ever reused under one key. The header and the chunk
- * index are fed in as additional authenticated data, which makes both header tampering and
- * chunk reordering detectable.
+ * as a 4-byte counter, so no nonce is ever reused under one key. Each chunk is sealed with the
+ * header, its index and its {@code last} flag as additional authenticated data, the way the
+ * STREAM construction does it. That makes header tampering, reordering and truncation all
+ * detectable: every chunk but the last is exactly {@code chunkSize} long and flagged 0, the last
+ * one is flagged 1, and it is always written, empty if need be. A file cut at a chunk boundary
+ * has no flagged chunk, a chunk relabelled as the last fails its tag, and nothing may follow
+ * the last chunk. An empty payload still carries one sealed chunk, so a wrong password is caught
+ * even then.
+ *
+ * <p>Format 1, written up to 0.1.0, is still read. It ended with a zero-length frame that no tag
+ * covered, so a file cut at a chunk boundary with four zero bytes appended decrypted cleanly
+ * with part of its content, and an empty file decrypted under any password. The checksum the
+ * catalog keeps for every backup still catches both on a normal restore.
  */
 public final class AesGcmEncryptor implements Encryptor {
 
     public static final String ID = "aes-gcm";
 
     private static final byte[] MAGIC = {'B', 'M', 'E', 'N', 'C'};
-    private static final byte VERSION = 1;
+    /** Ends with an unauthenticated zero-length frame. Read, never written. */
+    static final byte FORMAT_1 = 1;
+    /** Every chunk carries an authenticated {@code last} flag. */
+    static final byte FORMAT_2 = 2;
+    private static final byte WRITTEN_FORMAT = FORMAT_2;
     private static final byte KDF_PBKDF2_SHA256 = 1;
     /** Key supplied directly by the caller; no salt or iteration count applies. */
     private static final byte KDF_RAW = 2;
@@ -62,8 +75,17 @@ public final class AesGcmEncryptor implements Encryptor {
     private static final int DEFAULT_CHUNK_SIZE = 1024 * 1024;
     /** Refuse absurd headers rather than allocating whatever a corrupt file asks for. */
     private static final int MAX_CHUNK_SIZE = 64 * 1024 * 1024;
-    /** OWASP guidance for PBKDF2-HMAC-SHA256. */
-    private static final int DEFAULT_ITERATIONS = 210_000;
+    /**
+     * OWASP's recommendation for PBKDF2-HMAC-SHA256. (210,000 is its figure for HMAC-SHA512, and
+     * was this library's default up to 0.1.0.) The count is stored in every artifact, so raising
+     * it never affects reading older ones.
+     */
+    static final int DEFAULT_ITERATIONS = 600_000;
+    /**
+     * Refuse more than this. The header is only authenticated once a key has been derived, so a
+     * corrupt count would otherwise hold a restore for hours before failing.
+     */
+    private static final int MAX_ITERATIONS = 10_000_000;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -98,9 +120,9 @@ public final class AesGcmEncryptor implements Encryptor {
         if (password == null || password.length == 0) {
             throw new BackupException.Configuration("Encryption password must not be empty");
         }
-        if (iterations < 10_000) {
+        if (iterations < 10_000 || iterations > MAX_ITERATIONS) {
             throw new BackupException.Configuration(
-                    "PBKDF2 iterations must be at least 10000 but was " + iterations);
+                    "PBKDF2 iterations must be between 10000 and " + MAX_ITERATIONS + " but was " + iterations);
         }
         validateChunkSize(chunkSize);
         return new AesGcmEncryptor(password.clone(), null, iterations, chunkSize);
@@ -175,13 +197,22 @@ public final class AesGcmEncryptor implements Encryptor {
                     "Artifact is not encrypted with this library (bad magic header)", null);
         }
         byte version = data.readByte();
-        if (version != VERSION) {
+        if (version != FORMAT_1 && version != FORMAT_2) {
             throw new BackupException.Crypto(
-                    "Unsupported encryption format version " + version + "; this build understands " + VERSION,
-                    null);
+                    "Unsupported encryption format version " + version + "; this build reads "
+                            + FORMAT_1 + " and " + FORMAT_2, null);
         }
         byte kdfId = data.readByte();
+        if (kdfId != KDF_PBKDF2_SHA256 && kdfId != KDF_RAW) {
+            throw new BackupException.Crypto(
+                    "Artifact declares an unknown key derivation (" + kdfId + "); it is corrupt", null);
+        }
         int storedIterations = data.readInt();
+        if (kdfId == KDF_PBKDF2_SHA256 && (storedIterations < 1 || storedIterations > MAX_ITERATIONS)) {
+            throw new BackupException.Crypto(
+                    "Artifact declares an implausible iteration count (" + storedIterations + "); it is corrupt",
+                    null);
+        }
         int saltLen = data.readUnsignedByte();
         byte[] salt = new byte[saltLen];
         data.readFully(salt);
@@ -205,23 +236,23 @@ public final class AesGcmEncryptor implements Encryptor {
         // Re-derive using the iteration count recorded in the artifact, not the current
         // configuration, so raising the default later does not orphan old backups.
         SecretKey key = resolveKeyForDecrypt(salt, storedIterations);
-        byte[] header = rebuildHeader(kdfId, storedIterations, salt, noncePrefix, storedChunkSize);
+        byte[] header = rebuildHeader(version, kdfId, storedIterations, salt, noncePrefix, storedChunkSize);
 
-        return new ChunkedGcmInputStream(data, key, noncePrefix, header, storedChunkSize);
+        return new ChunkedGcmInputStream(data, key, noncePrefix, header, storedChunkSize, version);
     }
 
     private byte[] buildHeader(byte[] salt, byte[] noncePrefix) throws IOException {
         byte kdfId = rawKey != null ? KDF_RAW : KDF_PBKDF2_SHA256;
         int effectiveIterations = rawKey != null ? 0 : iterations;
-        return rebuildHeader(kdfId, effectiveIterations, salt, noncePrefix, chunkSize);
+        return rebuildHeader(WRITTEN_FORMAT, kdfId, effectiveIterations, salt, noncePrefix, chunkSize);
     }
 
-    private byte[] rebuildHeader(byte kdfId, int iterationCount, byte[] salt,
+    private byte[] rebuildHeader(byte version, byte kdfId, int iterationCount, byte[] salt,
                                  byte[] noncePrefix, int size) throws IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(64);
         DataOutputStream out = new DataOutputStream(buffer);
         out.write(MAGIC);
-        out.writeByte(VERSION);
+        out.writeByte(version);
         out.writeByte(kdfId);
         out.writeInt(iterationCount);
         out.writeByte(salt.length);
@@ -282,6 +313,7 @@ public final class AesGcmEncryptor implements Encryptor {
         return nonce;
     }
 
+    /** Format 1: the header and the chunk index. */
     private static byte[] aadFor(byte[] header, int chunkIndex) {
         byte[] aad = Arrays.copyOf(header, header.length + 4);
         aad[header.length] = (byte) (chunkIndex >>> 24);
@@ -291,7 +323,17 @@ public final class AesGcmEncryptor implements Encryptor {
         return aad;
     }
 
-    /** Buffers plaintext up to the chunk size, then seals and emits each chunk. */
+    /** Format 2: the header, the chunk index and whether this is the last chunk. */
+    private static byte[] aadFor(byte[] header, int chunkIndex, boolean last) {
+        byte[] aad = Arrays.copyOf(aadFor(header, chunkIndex), header.length + 5);
+        aad[header.length + 4] = (byte) (last ? 1 : 0);
+        return aad;
+    }
+
+    /**
+     * Buffers plaintext up to the chunk size and seals each full chunk as not-last. Closing seals
+     * whatever remains, possibly nothing, as the last chunk.
+     */
     private static final class ChunkedGcmOutputStream extends OutputStream {
 
         private final OutputStream out;
@@ -324,7 +366,7 @@ public final class AesGcmEncryptor implements Encryptor {
             ensureOpen();
             buffer[position++] = (byte) b;
             if (position == buffer.length) {
-                sealChunk();
+                sealChunk(false);
             }
         }
 
@@ -342,21 +384,19 @@ public final class AesGcmEncryptor implements Encryptor {
                 offset += take;
                 remaining -= take;
                 if (position == buffer.length) {
-                    sealChunk();
+                    sealChunk(false);
                 }
             }
         }
 
-        private void sealChunk() throws IOException {
-            if (position == 0) {
-                return;
-            }
+        private void sealChunk(boolean last) throws IOException {
             try {
                 cipher.init(Cipher.ENCRYPT_MODE, key,
                         new GCMParameterSpec(TAG_BITS, nonceFor(noncePrefix, chunkIndex)));
-                cipher.updateAAD(aadFor(header, chunkIndex));
+                cipher.updateAAD(aadFor(header, chunkIndex, last));
                 byte[] sealed = cipher.doFinal(buffer, 0, position);
 
+                out.write(last ? 1 : 0);
                 writeInt(out, sealed.length);
                 out.write(sealed);
             } catch (GeneralSecurityException e) {
@@ -384,10 +424,9 @@ public final class AesGcmEncryptor implements Encryptor {
                 return;
             }
             try {
-                sealChunk();
-                // Zero-length frame marks a clean end; without it a truncated file
-                // would look like a complete one.
-                writeInt(out, 0);
+                // Always written, even with nothing left in the buffer: the authenticated last
+                // flag is what tells a complete file from one cut at a chunk boundary.
+                sealChunk(true);
                 out.flush();
             } finally {
                 closed = true;
@@ -412,6 +451,7 @@ public final class AesGcmEncryptor implements Encryptor {
         private final byte[] noncePrefix;
         private final byte[] header;
         private final int maxCipherLength;
+        private final byte version;
         private final Cipher cipher;
 
         private byte[] plain = new byte[0];
@@ -420,12 +460,13 @@ public final class AesGcmEncryptor implements Encryptor {
         private boolean finished;
 
         ChunkedGcmInputStream(DataInputStream in, SecretKey key, byte[] noncePrefix,
-                              byte[] header, int chunkSize) {
+                              byte[] header, int chunkSize, byte version) {
             this.in = in;
             this.key = key;
             this.noncePrefix = noncePrefix;
             this.header = header;
             this.maxCipherLength = chunkSize + TAG_BYTES;
+            this.version = version;
             try {
                 this.cipher = Cipher.getInstance("AES/GCM/NoPadding");
             } catch (GeneralSecurityException e) {
@@ -472,6 +513,14 @@ public final class AesGcmEncryptor implements Encryptor {
         }
 
         private void readNextChunk() throws IOException {
+            if (version == FORMAT_1) {
+                readNextFormat1Chunk();
+            } else {
+                readNextFormat2Chunk();
+            }
+        }
+
+        private void readNextFormat1Chunk() throws IOException {
             int cipherLength;
             try {
                 cipherLength = in.readInt();
@@ -491,7 +540,48 @@ public final class AesGcmEncryptor implements Encryptor {
                         "Encrypted artifact is corrupt: chunk " + chunkIndex
                                 + " declares an invalid length of " + cipherLength, null);
             }
+            open(readSealed(cipherLength), aadFor(header, chunkIndex));
+        }
 
+        private void readNextFormat2Chunk() throws IOException {
+            int flag = in.read();
+            if (flag == -1) {
+                throw new BackupException.Crypto(
+                        "Encrypted artifact is truncated: its last chunk is missing", null);
+            }
+            if (flag != 0 && flag != 1) {
+                throw new BackupException.Crypto(
+                        "Encrypted artifact is corrupt: chunk " + chunkIndex + " has an invalid flag", null);
+            }
+            boolean last = flag == 1;
+            int cipherLength;
+            try {
+                cipherLength = in.readInt();
+            } catch (EOFException e) {
+                throw new BackupException.Crypto(
+                        "Encrypted artifact is truncated inside chunk " + chunkIndex, e);
+            }
+            // Every chunk but the last holds exactly one chunk of plaintext.
+            boolean plausible = last
+                    ? cipherLength >= TAG_BYTES && cipherLength <= maxCipherLength
+                    : cipherLength == maxCipherLength;
+            if (!plausible) {
+                throw new BackupException.Crypto(
+                        "Encrypted artifact is corrupt: chunk " + chunkIndex
+                                + " declares an invalid length of " + cipherLength, null);
+            }
+            open(readSealed(cipherLength), aadFor(header, chunkIndex, last));
+
+            if (last) {
+                finished = true;
+                if (in.read() != -1) {
+                    throw new BackupException.Crypto(
+                            "Encrypted artifact is corrupt: it has data after the last chunk", null);
+                }
+            }
+        }
+
+        private byte[] readSealed(int cipherLength) throws IOException {
             byte[] sealed = new byte[cipherLength];
             try {
                 in.readFully(sealed);
@@ -499,11 +589,14 @@ public final class AesGcmEncryptor implements Encryptor {
                 throw new BackupException.Crypto(
                         "Encrypted artifact is truncated inside chunk " + chunkIndex, e);
             }
+            return sealed;
+        }
 
+        private void open(byte[] sealed, byte[] aad) {
             try {
                 cipher.init(Cipher.DECRYPT_MODE, key,
                         new GCMParameterSpec(TAG_BITS, nonceFor(noncePrefix, chunkIndex)));
-                cipher.updateAAD(aadFor(header, chunkIndex));
+                cipher.updateAAD(aad);
                 plain = cipher.doFinal(sealed);
                 position = 0;
                 chunkIndex++;

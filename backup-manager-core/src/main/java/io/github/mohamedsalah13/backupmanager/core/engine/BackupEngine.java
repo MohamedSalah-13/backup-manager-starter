@@ -306,7 +306,7 @@ public class BackupEngine {
             } finally {
                 watchdog.watch(null);
                 // Closing the outermost stream flushes each stage's trailer in order:
-                // the compressor's, then the encryption terminator, then the digest.
+                // the compressor's, then the encryption's last chunk, then the digest.
                 counting.close();
             }
             rawBytes = counting.getCount();
