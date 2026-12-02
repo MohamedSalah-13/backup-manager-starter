@@ -200,7 +200,12 @@ waiting on a lock) never reaches it.
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
 **Secrets never go on a command line.** `ProcessRunner.writeSecureOptionsFile` exists because
-`--password=` is visible to every user via the process list.
+`--password=` is visible to every user via the process list. It creates the file (failing if it
+exists), restricts it, and only then writes it. On Windows the restriction is an ACL with the
+owner as its only entry: `File.setReadable` does nothing there, and a work folder under
+`C:\ProgramData` lets every local user read what it inherits. Option values are written through
+`MySqlBackupSource.optionValue`, double-quoted with `\`, `"` and control characters escaped,
+because an unquoted `#` starts a comment.
 
 ## Optional modules must stay optional
 

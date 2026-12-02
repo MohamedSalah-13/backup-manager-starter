@@ -536,7 +536,10 @@ builds the command line for the vendor and release it finds. The record says whi
   `config.setMysqldumpPath("mariadb-dump").setMysqlClientPath("mariadb")`.
 
 Passwords are never passed as a command-line argument (visible to every user in the process
-list); they go through an options file instead.
+list); they go through an options file instead. That file is created empty, restricted to its
+owner (mode 0600, or on Windows an access list naming the owner alone), and only then written,
+and it is deleted when the tool finishes. Values in it are quoted, so a password may contain `#`,
+quotes, backslashes or spaces.
 
 The JDBC dump reads every table in one `REPEATABLE READ` transaction opened
 `WITH CONSISTENT SNAPSHOT`, the counterpart of `mysqldump --single-transaction`. The application
@@ -610,7 +613,7 @@ readable.
 
 ## Tests
 
-219 tests, including:
+226 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting

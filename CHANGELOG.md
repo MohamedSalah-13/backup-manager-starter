@@ -19,6 +19,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- On Windows, the options file that hands the database password to `mysqldump` and `mysql` kept
+  the permissions of its folder, so other local users could read it while the tool ran. It now
+  has an access list naming its owner alone, and the password is written only after that
+  ([#14](https://github.com/MohamedSalah-13/backup-manager-starter/issues/14)).
+- A database password containing `#` was cut short in that file, since `#` starts a comment
+  there, and the login failed with a misleading "Access denied". Values are now quoted
+  ([#14](https://github.com/MohamedSalah-13/backup-manager-starter/issues/14)).
 - A corrupt iteration count in an encrypted file's header could hold a restore for hours before
   failing. Counts above 10,000,000 are now refused before any key is derived.
 

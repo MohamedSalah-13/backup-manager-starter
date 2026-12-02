@@ -375,16 +375,40 @@ public class MySqlBackupSource implements BackupSource {
     String optionsFileContent(MySqlToolVersion tool) {
         StringBuilder content = new StringBuilder("[client]\n");
         if (config.getUsername() != null) {
-            content.append("user=").append(config.getUsername()).append('\n');
+            content.append("user=").append(optionValue(config.getUsername())).append('\n');
         }
         if (config.getPassword() != null) {
-            content.append("password=").append(config.getPassword()).append('\n');
+            content.append("password=").append(optionValue(config.getPassword())).append('\n');
         }
         if (config.isUseSsl()) {
             // MariaDB's tools do not know ssl-mode and refuse to start when they see it.
             content.append(tool.isMariaDb() ? "ssl\n" : "ssl-mode=REQUIRED\n");
         }
         return content.toString();
+    }
+
+    /**
+     * A value for an options file, in double quotes.
+     *
+     * <p>Unquoted, a {@code #} anywhere in the value starts a comment, so a password containing
+     * one was cut short and the login failed with a misleading message. Inside the quotes the
+     * tools read {@code \\}, {@code \"} and the control escapes below, so those are escaped.
+     */
+    static String optionValue(String value) {
+        StringBuilder quoted = new StringBuilder(value.length() + 8).append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\' -> quoted.append("\\\\");
+                case '"' -> quoted.append("\\\"");
+                case '\n' -> quoted.append("\\n");
+                case '\r' -> quoted.append("\\r");
+                case '\t' -> quoted.append("\\t");
+                case '\b' -> quoted.append("\\b");
+                default -> quoted.append(c);
+            }
+        }
+        return quoted.append('"').toString();
     }
 
     /**

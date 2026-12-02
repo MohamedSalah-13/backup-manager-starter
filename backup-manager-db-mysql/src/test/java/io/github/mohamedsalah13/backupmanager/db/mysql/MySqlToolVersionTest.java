@@ -113,6 +113,18 @@ class MySqlToolVersionTest {
     }
 
     @Test
+    void optionValuesAreQuotedSoACommentCharacterStaysPartOfThePassword() {
+        // In an options file '#' starts a comment even mid-line, and '\' starts an escape.
+        MySqlBackupSource source = new MySqlBackupSource(
+                MySqlConfig.of("localhost", 3306, "sales", "app \"x\"", "p#ss \"q\" \\back w'rd\tend"));
+
+        String content = source.optionsFileContent(MySqlToolVersion.parse(MYSQL_8));
+
+        assertThat(content).contains("user=\"app \\\"x\\\"\"\n");
+        assertThat(content).contains("password=\"p#ss \\\"q\\\" \\\\back w'rd\\tend\"\n");
+    }
+
+    @Test
     void theRestoreCommandHoldsNothingOnlyOneVendorKnows() {
         List<String> stopping = source(false).restoreCommand(OPTIONS, "sales_copy", false);
         List<String> continuing = source(false).restoreCommand(OPTIONS, "sales_copy", true);
