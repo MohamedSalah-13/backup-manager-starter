@@ -102,6 +102,33 @@ public class MySqlConfig {
         if (dataSource != null) {
             return dataSource.getConnection();
         }
+        return DriverManager.getConnection(effectiveJdbcUrl(), connectionProperties());
+    }
+
+    /**
+     * Opens a connection with no database selected, for work that must not depend on the
+     * configured database existing: a restore onto a server that lost it, for one.
+     *
+     * <p>A pool hands out connections to its own database, so with a {@link DataSource} that
+     * database has to exist.
+     */
+    public Connection openServerConnection() throws SQLException {
+        if (dataSource != null) {
+            return dataSource.getConnection();
+        }
+        return DriverManager.getConnection(serverJdbcUrl(), connectionProperties());
+    }
+
+    /** {@link #effectiveJdbcUrl()} with the database left out and any parameters kept. */
+    String serverJdbcUrl() {
+        if (jdbcUrl != null) {
+            Matcher m = JDBC_URL.matcher(jdbcUrl);
+            return m.matches() ? jdbcUrl.substring(0, m.start(3)) + jdbcUrl.substring(m.end(3)) : jdbcUrl;
+        }
+        return "jdbc:mysql://" + host + ":" + port + "/";
+    }
+
+    private Properties connectionProperties() {
         Properties props = new Properties();
         if (username != null) {
             props.setProperty("user", username);
@@ -113,7 +140,7 @@ public class MySqlConfig {
         props.setProperty("allowPublicKeyRetrieval", String.valueOf(!useSsl));
         // Required for streaming reads; without it the driver buffers whole tables in memory.
         props.setProperty("useCursorFetch", "true");
-        return DriverManager.getConnection(effectiveJdbcUrl(), props);
+        return props;
     }
 
     public String effectiveJdbcUrl() {

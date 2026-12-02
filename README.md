@@ -285,6 +285,12 @@ statusLabel.textProperty().bind(service.statusMessageProperty());
 runButton.disableProperty().bind(service.runningProperty());
 ```
 
+`backup(job, type, onSuccess, onFailure)` calls `onSuccess` with a backup that can be restored
+and `onFailure` with the reason one failed, including a run the engine recorded as failed. A
+cancelled backup calls neither. Cancelling the task it returns cancels the job, which stops at
+its next checkpoint, and `running` stays true until the last operation the service started has
+ended.
+
 `ScheduleEditorPane` shows the **next five actual run times** while you edit — the quickest way
 to catch a wrong cron expression before a month of missing backups does.
 
@@ -575,6 +581,13 @@ invoice never arrives without its lines.
   backup window.
 - With `MySqlConfig.fromDataSource(...)` the dump borrows a connection from your pool and hands
   it back with its autocommit and isolation settings as they were.
+- Procedures and functions are written before the views, and each view after the views it
+  reads, because the server checks what a view refers to when the view is created.
+
+A restore onto a server that does not have the database, such as a new server after the old one
+was lost, creates it with `utf8mb4` first, through either path; the account then needs the
+`CREATE` privilege. A JDBC restore under another name (`setTargetOverride`) does not need the
+original database to exist, and hands a pooled connection back pointing at the database it had.
 
 ### Files that cannot be read
 
@@ -634,7 +647,7 @@ readable.
 
 ## Tests
 
-226 tests, including:
+277 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -660,12 +673,23 @@ readable.
   against MariaDB, and a `mysqldump` that fails being replaced by the JDBC dump
 - Losing the catalog, rebuilding it from the destination and restoring — including an encrypted
   incremental chain, and a backup disk that came back under a different path
+- A whole MySQL or MariaDB database through each dump path and back onto a server that no longer
+  has it: Arabic text and characters outside the BMP, a BLOB holding every byte value, a trigger
+  that must not fire twice, a procedure, a function and a view on a view
+- The S3 destination against an S3 server: a multipart upload, a failed one that leaves no parts
+  behind, and a listing longer than one page
+- Google Drive and Dropbox through their real client libraries against fakes of their HTTP APIs:
+  chunked and resumable uploads, paging, names with quotes, and rate limits and server errors
+  retried by the job
+- Rebuilding the catalog from S3, Google Drive and Dropbox and restoring from it
+- `FxBackupService` on a headless JavaFX toolkit: every change on the FX thread, the right
+  handler for each outcome, and cancel
 
 ```bash
 mvn test
 ```
 
-Twenty-three of them need a real server: fourteen MySQL, nine MariaDB. They start `mysql:8.4` and
+Thirty-three of them need a real server: nineteen MySQL, fourteen MariaDB. They start `mysql:8.4` and
 `mariadb:11.4` in Docker when Docker is running, which takes a few minutes, or use servers you
 already have, and are skipped when there is neither:
 
@@ -675,22 +699,26 @@ mvn test -Dbackup.test.mariadb=localhost:3307 -Dbackup.test.mariadb.user=root -D
 ```
 
 The account must be allowed to create and drop databases. Each test works in a database of its
-own named `bm_test_...` and drops it afterwards. The two tests of the command-line tools also
-need `mysqldump` and `mysql` installed; `-Dbackup.test.mysqldump=...` and
+own named `bm_test_...` and drops it afterwards. The tests of the command-line tools also need
+`mysqldump` and `mysql` installed; `-Dbackup.test.mysqldump=...` and
 `-Dbackup.test.mysqlclient=...` name them when they are not on `PATH`.
+
+The seven S3 tests start `adobe/s3mock` in Docker the same way, or run against an S3-compatible
+service you name, a MinIO for one: `-Dbackup.test.s3=http://host:port` with
+`-Dbackup.test.s3.user=...` and `-Dbackup.test.s3.password=...`.
 
 [CI](.github/workflows/ci.yml) runs `mvn -B verify` with JDK 21 on every pull request and after
 every merge to `main`, on two machines:
 
-- **Ubuntu** runs everything, the MySQL and MariaDB tests included, in Docker.
+- **Ubuntu** runs everything, the MySQL, MariaDB and S3 tests included, in Docker.
 - **Windows** runs the Windows-only tests, such as the file locked by a real Windows lock. Its
-  Docker runs only Windows containers, so the database tests skip themselves there.
+  Docker runs only Windows containers, so the database and S3 tests skip themselves there.
 
 When a build fails, its test reports are attached to the run for 14 days.
 
-The cloud storage modules and the JavaFX module have no automated tests yet. MariaDB's own
-command-line tools were checked by hand against MariaDB 11.4, not by an automated test
-([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
+Google Drive and Dropbox are tested against fakes that follow their documented HTTP APIs, not
+against the services themselves, so a change on their side does not show up here. MariaDB's own
+command-line tools were checked by hand against MariaDB 11.4, not by an automated test.
 
 ## Operational notes
 
@@ -714,8 +742,7 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 
 `result` reports what was imported and one line per manifest that could not be read. Calling it
 on a healthy catalog changes nothing. Backups taken before manifests existed have none, so they
-restore only from the original catalog. The Google Drive side of this has no automated test yet
-([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
+restore only from the original catalog.
 
 **The work directory** (`storageRoot/work`) needs room for the largest file the biggest job
 produces, and it holds unencrypted data while a job runs. It is cleared when the application
@@ -744,7 +771,7 @@ These come from a code review and are tracked as issues.
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **Robustness:** encryption format v2.
-2. **Release readiness:** integration tests, a first published release.
+2. **Release readiness:** a first published release.
 3. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
    staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.
 4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.

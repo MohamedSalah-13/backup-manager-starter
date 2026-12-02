@@ -6,6 +6,36 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Tests that run a whole MySQL and MariaDB database through each dump path and back onto a
+  server without it, run the S3 destination against an S3 server in Docker, run Google Drive and
+  Dropbox through their real client libraries against fakes of their HTTP APIs, and run
+  `FxBackupService` on a headless JavaFX toolkit
+  ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)). They found every
+  fix below.
+
+### Fixed
+
+- **MySQL and MariaDB, JDBC dump:** a view that calls a function, or reads a view whose name sorts
+  after its own, made the restore fail, because views were written before the functions and in
+  name order. Functions and procedures now come first, and each view after the views it reads.
+- **MySQL and MariaDB, restore:** restoring onto a server without the database, such as a new
+  server after the old one was lost, failed on both paths. The database is now created first,
+  with `utf8mb4`. A JDBC restore under another name also failed when the original database was
+  gone, and it left a pooled connection pointing at the restored database; both are fixed.
+- **S3:** with a `keyPrefix` set, rebuilding the catalog from the bucket could not read the
+  backups of a job whose folder had the same name as the prefix. `list` now returns whole keys,
+  the form `store` returns.
+- **Dropbox:** deleting a backup someone had already removed by hand failed, so retention kept
+  its record for ever; it now succeeds. Errors that read "null" now say what went wrong, and a
+  missing file is recognised from Dropbox's error code instead of its message text.
+- **JavaFX `FxBackupService`:** a failed backup called `onSuccess`, because the engine returns a
+  failed run instead of throwing; it now calls `onFailure`. A cancel left the status at
+  "Cancelling…", cancelling the returned task did not stop the backup, and `running` turned false
+  when the first of two overlapping operations ended. A finished backup now says "Backup
+  complete" rather than "Done — Backup complete".
+
 ## [0.2.0] - 2026-12-02
 
 **Upgrading:** backups encrypted by 0.2.0 are in encryption format 2, which 0.1.0 cannot read.
