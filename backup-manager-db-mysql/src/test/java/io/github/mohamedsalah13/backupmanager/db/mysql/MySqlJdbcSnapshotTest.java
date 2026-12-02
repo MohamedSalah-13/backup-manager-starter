@@ -46,14 +46,14 @@ class MySqlJdbcSnapshotTest {
     @TempDir
     Path temp;
 
-    private MySqlTestServer.Server server;
-    private String database;
-    private String restored;
+    MySqlTestServer.Server server;
+    String database;
+    String restored;
     private BackupManager manager;
 
     @BeforeEach
     void setUp() throws SQLException {
-        server = MySqlTestServer.require();
+        server = findServer();
         database = server.createDatabase();
         restored = server.createDatabase();
         try (Connection connection = server.connect(database);
@@ -67,6 +67,11 @@ class MySqlJdbcSnapshotTest {
                     + " amount DECIMAL(12,2) NOT NULL,"
                     + " FOREIGN KEY (invoice_id) REFERENCES invoices (id)) ENGINE=InnoDB");
         }
+    }
+
+    /** The server these tests run against; a subclass runs the same tests against another. */
+    MySqlTestServer.Server findServer() {
+        return MySqlTestServer.require();
     }
 
     @AfterEach
@@ -104,9 +109,7 @@ class MySqlJdbcSnapshotTest {
     @Test
     void anInvoiceCommittedBetweenTwoTablesIsNotHalfInTheDump() throws Exception {
         try (Connection application = server.connect(database)) {
-            for (int id = 1; id <= 20; id++) {
-                writeInvoice(application, id);
-            }
+            seedInvoices(application, 20);
 
             // The dump reports each table before it reads it. The second report is the moment
             // one table has been read and the other has not: the application sells then.
@@ -137,9 +140,7 @@ class MySqlJdbcSnapshotTest {
     @Test
     void aDumpTakenWhileTheApplicationKeepsSellingRestoresConsistent() throws Exception {
         try (Connection seed = server.connect(database)) {
-            for (int id = 1; id <= 300; id++) {
-                writeInvoice(seed, id);
-            }
+            seedInvoices(seed, 300);
         }
 
         AtomicBoolean stop = new AtomicBoolean();
@@ -238,11 +239,15 @@ class MySqlJdbcSnapshotTest {
 
     // ----------------------------------------------------------------- helpers
 
-    private BackupRecord backUp(ProgressCallback progress) {
+    BackupRecord backUp(ProgressCallback progress) {
+        return backUp(server.config(database), progress);
+    }
+
+    BackupRecord backUp(MySqlConfig config, ProgressCallback progress) {
         manager = BackupManager.builder()
                 .storageRoot(temp.resolve("mgr"))
                 .job(BackupJob.builder(JOB)
-                        .source(new MySqlBackupSource(server.config(database), MySqlBackupSource.Strategy.JDBC))
+                        .source(new MySqlBackupSource(config, MySqlBackupSource.Strategy.JDBC))
                         .destination(new LocalStorageProvider("disk", temp.resolve("backups")))
                         .maxRetries(0)
                         .build())
@@ -252,13 +257,29 @@ class MySqlJdbcSnapshotTest {
         return record;
     }
 
-    private void restoreInto(String target, BackupRecord record) {
+    void restoreInto(String target, BackupRecord record) {
         manager.restore(record.getId(),
                 new RestoreEngine.RestoreOptions().setTargetOverride(target), ProgressCallback.NOOP);
     }
 
+    /** Invoices 1 to {@code count} with their lines, in two statements rather than five each. */
+    static void seedInvoices(Connection connection, int count) throws SQLException {
+        StringBuilder invoices = new StringBuilder("INSERT INTO invoices (id, total) VALUES ");
+        StringBuilder lines = new StringBuilder("INSERT INTO invoice_lines (invoice_id, amount) VALUES ");
+        for (int id = 1; id <= count; id++) {
+            String separator = id == 1 ? "" : ",";
+            invoices.append(separator).append('(').append(id).append(", 60.00)");
+            lines.append(separator)
+                    .append('(').append(id).append(", 10),(").append(id).append(", 20),(").append(id).append(", 30)");
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.execute(invoices.toString());
+            statement.execute(lines.toString());
+        }
+    }
+
     /** One invoice of three lines, written the way an application would: all or nothing. */
-    private static void writeInvoice(Connection connection, int id) throws SQLException {
+    static void writeInvoice(Connection connection, int id) throws SQLException {
         boolean autoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         try (PreparedStatement invoice = connection.prepareStatement(
@@ -282,7 +303,7 @@ class MySqlJdbcSnapshotTest {
     }
 
     /** Invoices whose total is not the sum of their lines, plus lines that belong to no invoice. */
-    private long brokenInvoices(String db) throws SQLException {
+    long brokenInvoices(String db) throws SQLException {
         return queryLong(db, "SELECT"
                 + " (SELECT COUNT(*) FROM invoices i WHERE i.total <>"
                 + "   (SELECT COALESCE(SUM(l.amount), 0) FROM invoice_lines l WHERE l.invoice_id = i.id))"
@@ -290,7 +311,7 @@ class MySqlJdbcSnapshotTest {
                 + "   (SELECT 1 FROM invoices i WHERE i.id = l.invoice_id))");
     }
 
-    private long count(String db, String table) throws SQLException {
+    long count(String db, String table) throws SQLException {
         return queryLong(db, "SELECT COUNT(*) FROM " + table);
     }
 

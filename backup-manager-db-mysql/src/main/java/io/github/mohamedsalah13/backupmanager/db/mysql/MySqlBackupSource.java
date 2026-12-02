@@ -6,6 +6,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.util.CountingOutputStream;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import io.github.mohamedsalah13.backupmanager.core.util.ProcessRunner;
 import org.slf4j.Logger;
@@ -24,9 +25,11 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -38,7 +41,11 @@ import java.util.Set;
  * machine — the case that matters for a desktop application shipped to customers.
  *
  * <p>{@link Strategy#AUTO}, the default, probes for {@code mysqldump} once and falls back
- * to JDBC when it is not there.
+ * to JDBC when it is not there, and also when it is there but fails before producing any
+ * output.
+ *
+ * <p>The tools may be MySQL's or MariaDB's. They share names but not options, so the command
+ * line is built for whichever is installed; see {@link MySqlToolVersion}.
  */
 public class MySqlBackupSource implements BackupSource {
 
@@ -54,6 +61,16 @@ public class MySqlBackupSource implements BackupSource {
      */
     public static final String ATTR_NON_TRANSACTIONAL = "nonTransactionalTables";
 
+    /** Record attribute naming the installed dump tool, e.g. {@code "MariaDB 10.11"}. */
+    public static final String ATTR_DUMP_TOOL = "dumpTool";
+
+    /**
+     * Record attribute holding what {@code mysqldump} reported when {@link Strategy#AUTO} gave
+     * up on it and produced the dump over JDBC instead. Absent when the tool was not tried or
+     * worked.
+     */
+    public static final String ATTR_NATIVE_TOOL_ERROR = "nativeToolError";
+
     public enum Strategy {
         /** Probe for {@code mysqldump}, fall back to JDBC. */
         AUTO,
@@ -66,8 +83,9 @@ public class MySqlBackupSource implements BackupSource {
     private final MySqlConfig config;
     private final Strategy strategy;
 
-    /** Cached probe result; {@code null} until the first check. */
-    private volatile Boolean nativeToolAvailable;
+    /** Cached probe results; {@code null} until the first check, empty when the tool is missing. */
+    private volatile Optional<MySqlToolVersion> dumpTool;
+    private volatile Optional<MySqlToolVersion> clientTool;
 
     public MySqlBackupSource(MySqlConfig config) {
         this(config, Strategy.AUTO);
@@ -102,7 +120,7 @@ public class MySqlBackupSource implements BackupSource {
     @Override
     public void validate() {
         config.validate();
-        if (strategy == Strategy.NATIVE_TOOL && !isNativeToolAvailable()) {
+        if (strategy == Strategy.NATIVE_TOOL && dumpTool().isEmpty()) {
             throw new BackupException.Configuration(
                     "mysqldump was not found at '" + config.getMysqldumpPath()
                             + "'. Install the MySQL client tools, set the full path with"
@@ -144,71 +162,127 @@ public class MySqlBackupSource implements BackupSource {
         boolean useNative = switch (strategy) {
             case NATIVE_TOOL -> true;
             case JDBC -> false;
-            case AUTO -> config.canUseNativeTools() && isNativeToolAvailable();
+            case AUTO -> config.canUseNativeTools() && dumpTool().isPresent();
         };
 
-        if (useNative) {
-            ctx.report(BackupPhase.DUMPING, "Running mysqldump");
-            dumpWithNativeTool(ctx, out);
-        } else {
-            ctx.report(BackupPhase.DUMPING, "Exporting over JDBC");
-            // The writer must not close the stream; the engine owns it.
-            PrintWriter writer = new PrintWriter(
-                    new OutputStreamWriter(out, StandardCharsets.UTF_8), false);
-            new MySqlJdbcDumper(config).dump(ctx, writer);
-            writer.flush();
+        if (!useNative) {
+            dumpWithJdbc(ctx, out);
+            return;
+        }
+
+        ctx.report(BackupPhase.DUMPING, "Running mysqldump");
+        CountingOutputStream written = new CountingOutputStream(out);
+        try {
+            dumpWithNativeTool(ctx, written);
+        } catch (IOException toolFailure) {
+            // Only while the stream is untouched: once the tool has written anything, a second
+            // dump appended to it would not be a dump at all.
+            if (strategy != Strategy.AUTO || written.getCount() > 0 || ctx.isCancelled()) {
+                throw toolFailure;
+            }
+            String reason = reasonOf(toolFailure);
+            log.warn("mysqldump failed before writing anything, so this backup is taken over JDBC"
+                    + " instead: {}", reason);
+            ctx.putAttribute(ATTR_NATIVE_TOOL_ERROR, reason);
+            try {
+                dumpWithJdbc(ctx, out);
+            } catch (Exception jdbcFailure) {
+                jdbcFailure.addSuppressed(toolFailure);
+                throw jdbcFailure;
+            }
         }
     }
 
+    private void dumpWithJdbc(BackupContext ctx, OutputStream out) throws Exception {
+        ctx.report(BackupPhase.DUMPING, "Exporting over JDBC");
+        // The writer must not close the stream; the engine owns it.
+        PrintWriter writer = new PrintWriter(
+                new OutputStreamWriter(out, StandardCharsets.UTF_8), false);
+        new MySqlJdbcDumper(config).dump(ctx, writer);
+        writer.flush();
+    }
+
+    /** What the tool printed, without the command line that precedes it in the message. */
+    private static String reasonOf(IOException failure) {
+        String message = String.valueOf(failure.getMessage());
+        int firstBreak = message.indexOf('\n');
+        String reason = firstBreak >= 0 && firstBreak + 1 < message.length()
+                ? message.substring(firstBreak + 1)
+                : message;
+        reason = reason.strip();
+        return reason.length() > 500 ? reason.substring(0, 500) : reason;
+    }
+
+    /**
+     * The {@code mysqldump} command line for the tool that is installed.
+     *
+     * <p>Every option here must exist in both MySQL's and MariaDB's tool, or be guarded by
+     * {@code tool}: an option the tool does not know stops it before it dumps anything.
+     */
+    List<String> dumpCommand(MySqlToolVersion tool, Path optionsFile) {
+        List<String> command = new ArrayList<>();
+        command.add(config.getMysqldumpPath());
+        // Must come first: mysqldump rejects it anywhere else.
+        command.add("--defaults-extra-file=" + optionsFile.toAbsolutePath());
+        command.add("--host=" + config.getHost());
+        command.add("--port=" + config.getPort());
+        // Consistent snapshot on InnoDB without locking writers out of the application.
+        command.add("--single-transaction");
+        command.add("--quick");
+        command.add("--hex-blob");
+        command.add("--default-character-set=utf8mb4");
+        if (tool.knowsSetGtidPurged()) {
+            // Without it a dump from a server with GTIDs on cannot be restored into another.
+            command.add("--set-gtid-purged=OFF");
+        }
+        if (tool.knowsColumnStatistics()) {
+            // On by default in MySQL 8's tool, and it reads a table that MariaDB and MySQL 5.7
+            // servers do not have, which fails the dump. All it adds is histogram statements,
+            // and ANALYZE TABLE rebuilds those.
+            command.add("--column-statistics=0");
+        }
+
+        if (config.isAddDropTable()) {
+            command.add("--add-drop-table");
+        }
+        if (config.isIncludeRoutines()) {
+            command.add("--routines");
+        }
+        if (config.isIncludeTriggers()) {
+            command.add("--triggers");
+        } else {
+            command.add("--skip-triggers");
+        }
+        if (config.isIncludeEvents()) {
+            command.add("--events");
+        }
+        if (config.isSchemaOnly()) {
+            command.add("--no-data");
+        }
+        if (config.isDataOnly()) {
+            command.add("--no-create-info");
+        }
+        command.addAll(config.getExtraDumpArgs());
+
+        command.add(config.getDatabase());
+        for (String table : config.getIncludeTables()) {
+            command.add(table);
+        }
+        for (String table : config.getExcludeTables()) {
+            command.add("--ignore-table=" + config.getDatabase() + "." + table);
+        }
+        return command;
+    }
+
     private void dumpWithNativeTool(BackupContext ctx, OutputStream out) throws Exception {
+        MySqlToolVersion tool = dumpTool().orElse(MySqlToolVersion.UNKNOWN);
         Path optionsFile = null;
         try {
-            optionsFile = writeOptionsFile(ctx.getWorkDir());
-
-            List<String> command = new ArrayList<>();
-            command.add(config.getMysqldumpPath());
-            // Must come first: mysqldump rejects it anywhere else.
-            command.add("--defaults-extra-file=" + optionsFile.toAbsolutePath());
-            command.add("--host=" + config.getHost());
-            command.add("--port=" + config.getPort());
-            // Consistent snapshot on InnoDB without locking writers out of the application.
-            command.add("--single-transaction");
-            command.add("--quick");
-            command.add("--hex-blob");
-            command.add("--default-character-set=utf8mb4");
-            command.add("--set-gtid-purged=OFF");
-
-            if (config.isAddDropTable()) {
-                command.add("--add-drop-table");
-            }
-            if (config.isIncludeRoutines()) {
-                command.add("--routines");
-            }
-            if (config.isIncludeTriggers()) {
-                command.add("--triggers");
-            } else {
-                command.add("--skip-triggers");
-            }
-            if (config.isIncludeEvents()) {
-                command.add("--events");
-            }
-            if (config.isSchemaOnly()) {
-                command.add("--no-data");
-            }
-            if (config.isDataOnly()) {
-                command.add("--no-create-info");
-            }
-            command.addAll(config.getExtraDumpArgs());
-
-            command.add(config.getDatabase());
-            for (String table : config.getIncludeTables()) {
-                command.add(table);
-            }
-            for (String table : config.getExcludeTables()) {
-                command.add("--ignore-table=" + config.getDatabase() + "." + table);
-            }
+            optionsFile = writeOptionsFile(ctx.getWorkDir(), tool);
+            List<String> command = dumpCommand(tool, optionsFile);
 
             ctx.putAttribute("dumpStrategy", "mysqldump");
+            ctx.putAttribute(ATTR_DUMP_TOOL, tool.describe());
             long bytes = ProcessRunner.of(command)
                     .cancelWhen(ctx::isCancelled)
                     .onBytes(written -> ctx.report(BackupPhase.DUMPING,
@@ -230,7 +304,7 @@ public class MySqlBackupSource implements BackupSource {
         boolean useNative = switch (strategy) {
             case NATIVE_TOOL -> true;
             case JDBC -> false;
-            case AUTO -> config.canUseNativeTools() && isNativeToolAvailable(config.getMysqlClientPath());
+            case AUTO -> config.canUseNativeTools() && clientTool().isPresent();
         };
 
         if (ctx.isDryRun()) {
@@ -253,22 +327,9 @@ public class MySqlBackupSource implements BackupSource {
             throws Exception {
         Path optionsFile = null;
         try {
-            optionsFile = writeOptionsFile(ctx.getWorkDir());
-            List<String> command = new ArrayList<>();
-            command.add(config.getMysqlClientPath());
-            command.add("--defaults-extra-file=" + optionsFile.toAbsolutePath());
-            command.add("--host=" + config.getHost());
-            command.add("--port=" + config.getPort());
-            command.add("--default-character-set=utf8mb4");
-            if (!ctx.isContinueOnError()) {
-                // Stop at the first error rather than leaving a half-restored database.
-                command.add("--abort-source-on-error");
-            } else {
-                command.add("--force");
-            }
-            command.add(targetDatabase);
-
-            ProcessRunner.of(command).pipeFrom(in);
+            optionsFile = writeOptionsFile(ctx.getWorkDir(), clientTool().orElse(MySqlToolVersion.UNKNOWN));
+            ProcessRunner.of(restoreCommand(optionsFile, targetDatabase, ctx.isContinueOnError()))
+                    .pipeFrom(in);
         } finally {
             FileNames.deleteQuietly(optionsFile);
         }
@@ -301,8 +362,13 @@ public class MySqlBackupSource implements BackupSource {
      * <p>{@code --password=} on the command line is readable by every user on the machine
      * through the process list, so the password never appears as an argument.
      */
-    private Path writeOptionsFile(Path workDir) throws IOException {
+    private Path writeOptionsFile(Path workDir, MySqlToolVersion tool) throws IOException {
         Path dir = workDir != null ? workDir : Files.createTempDirectory("backup-mysql");
+        return ProcessRunner.writeSecureOptionsFile(
+                dir, "backup-mysql-" + System.nanoTime() + ".cnf", optionsFileContent(tool));
+    }
+
+    String optionsFileContent(MySqlToolVersion tool) {
         StringBuilder content = new StringBuilder("[client]\n");
         if (config.getUsername() != null) {
             content.append("user=").append(config.getUsername()).append('\n');
@@ -311,24 +377,68 @@ public class MySqlBackupSource implements BackupSource {
             content.append("password=").append(config.getPassword()).append('\n');
         }
         if (config.isUseSsl()) {
-            content.append("ssl-mode=REQUIRED\n");
+            // MariaDB's tools do not know ssl-mode and refuse to start when they see it.
+            content.append(tool.isMariaDb() ? "ssl\n" : "ssl-mode=REQUIRED\n");
         }
-        return ProcessRunner.writeSecureOptionsFile(
-                dir, "backup-mysql-" + System.nanoTime() + ".cnf", content.toString());
+        return content.toString();
     }
 
-    private boolean isNativeToolAvailable() {
-        Boolean cached = nativeToolAvailable;
+    /**
+     * The client command line that replays a dump from standard input.
+     *
+     * <p>Read that way, both vendors' clients stop at the first failing statement unless
+     * {@code --force} is given, which is what keeps a failed restore from running on into a
+     * half-restored database. MariaDB's {@code --abort-source-on-error} must not be added for
+     * good measure: MySQL's client does not know it and refuses to start.
+     */
+    List<String> restoreCommand(Path optionsFile, String targetDatabase, boolean continueOnError) {
+        List<String> command = new ArrayList<>();
+        command.add(config.getMysqlClientPath());
+        command.add("--defaults-extra-file=" + optionsFile.toAbsolutePath());
+        command.add("--host=" + config.getHost());
+        command.add("--port=" + config.getPort());
+        command.add("--default-character-set=utf8mb4");
+        if (continueOnError) {
+            command.add("--force");
+        }
+        command.add(targetDatabase);
+        return command;
+    }
+
+    private Optional<MySqlToolVersion> dumpTool() {
+        Optional<MySqlToolVersion> cached = dumpTool;
         if (cached == null) {
-            cached = isNativeToolAvailable(config.getMysqldumpPath());
-            nativeToolAvailable = cached;
-            log.info("mysqldump {} at '{}'", cached ? "found" : "not found", config.getMysqldumpPath());
+            cached = probe(config.getMysqldumpPath());
+            dumpTool = cached;
         }
         return cached;
     }
 
-    private static boolean isNativeToolAvailable(String executable) {
-        return ProcessRunner.isAvailable(executable, "--version");
+    private Optional<MySqlToolVersion> clientTool() {
+        Optional<MySqlToolVersion> cached = clientTool;
+        if (cached == null) {
+            cached = probe(config.getMysqlClientPath());
+            clientTool = cached;
+        }
+        return cached;
+    }
+
+    /** Runs {@code executable --version}; empty when it cannot be launched. */
+    private static Optional<MySqlToolVersion> probe(String executable) {
+        try {
+            String output = ProcessRunner.of(executable, "--version")
+                    .timeout(Duration.ofSeconds(10))
+                    .captureOutput();
+            MySqlToolVersion tool = MySqlToolVersion.parse(output);
+            log.info("Found {} tools at '{}'", tool.describe(), executable);
+            return Optional.of(tool);
+        } catch (IOException e) {
+            log.info("No usable tool at '{}': {}", executable, e.getMessage());
+            return Optional.empty();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        }
     }
 
     private static long countLines(InputStream in) throws IOException {
