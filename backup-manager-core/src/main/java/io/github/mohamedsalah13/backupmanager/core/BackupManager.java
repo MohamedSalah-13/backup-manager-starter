@@ -279,11 +279,24 @@ public class BackupManager implements AutoCloseable {
         active.remove(jobName, activity);
     }
 
-    /** Runs claimed work on the pool, releasing the claim however it ends. */
+    /**
+     * Runs claimed work on the pool, releasing the claim however it ends.
+     *
+     * <p>Cancelling the returned future cancels the work. While it still waits for a worker it
+     * never runs, so the claim is released here: the work's own cleanup will not run either.
+     * Once it has started, the run is asked to stop and releases the claim itself when it does.
+     */
     private <T> CompletableFuture<T> submit(String jobName, Activity activity,
                                             java.util.function.Supplier<T> work) {
+        // Settles the race between a worker picking the task up and the caller cancelling it:
+        // whichever flips this first decides who releases the claim.
+        AtomicBoolean started = new AtomicBoolean();
+        CompletableFuture<T> future;
         try {
-            return CompletableFuture.supplyAsync(() -> {
+            future = CompletableFuture.supplyAsync(() -> {
+                if (!started.compareAndSet(false, true)) {
+                    return null;
+                }
                 try {
                     return work.get();
                 } finally {
@@ -295,6 +308,18 @@ public class BackupManager implements AutoCloseable {
             release(jobName, activity);
             throw e;
         }
+        future.whenComplete((result, error) -> {
+            if (!future.isCancelled()) {
+                return;
+            }
+            if (started.compareAndSet(false, true)) {
+                log.info("The queued {} of job '{}' was cancelled before it started", activity.kind(), jobName);
+                release(jobName, activity);
+            } else {
+                activity.cancel().set(true);
+            }
+        });
+        return future;
     }
 
     /** One job's current backup or restore, and the flag that cancels it. */

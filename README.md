@@ -421,7 +421,8 @@ configuration error is not retried.
 While a job is backing up or restoring, another backup or restore of it is refused with
 `BackupException.Busy`, and nothing is queued. Two dumps of one job would write the same file,
 and a restore would overwrite the data being dumped. `backupAsync` claims the job before it
-returns, so `isRunning` is true at once and a second click fails at once. A scheduled run that
+returns, so `isRunning` is true at once and a second click fails at once. Cancelling the future
+it returns cancels the run, whether it is still queued or already running. A scheduled run that
 finds the job busy is skipped, and `backupAll` leaves out the busy job. Different jobs still run
 side by side.
 
@@ -568,7 +569,7 @@ readable.
 
 ## Tests
 
-208 tests, including:
+210 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows

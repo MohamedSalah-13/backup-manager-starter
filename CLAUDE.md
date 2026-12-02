@@ -166,7 +166,10 @@ output stream is the compression and encryption pipeline and cannot be rewound.
 every backup and restore, and a second claim throws `BackupException.Busy`. The cancel flag lives
 in the activity, so each run has its own: never share a flag between runs (the old
 `computeIfAbsent` map let a refused run clear the cancel of the running one). The async methods
-claim before submitting, and `submit` releases on every path, including a rejected submission.
+claim before submitting, and `submit` releases on every path, including a rejected submission
+and a future cancelled while still queued: `CompletableFuture` then never runs the task, so the
+task's own `finally` cannot be the only release. An `AtomicBoolean` decides whether the worker or
+the canceller got there first; a cancel after the start sets the run's cancel flag instead.
 
 **The timeout and cancel are enforced by `RunWatchdog`**, one poller thread for all runs. Past the
 deadline it sets the cancel flag; once cancelled it runs the context's `onCancel` actions (the
