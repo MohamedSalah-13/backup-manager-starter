@@ -27,7 +27,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 العميل، أو خدمة Spring Boot — لا للسيرفرات التي يديرها مسؤول نظام بـ cron وسكربتات. النواة
 تعمل في أي تطبيق Java عادي بدون Spring، ومع Spring Boot تُضبط بالكامل من `application.yml`.
 
-> **الحالة:** `0.1.0`، أول إصدار. قد تتغير الواجهة قبل 1.0. اقرأ
+> **الحالة:** `0.2.0`. قد تتغير الواجهة قبل 1.0. اقرأ
 > [القيود المعروفة](#القيود-المعروفة) قبل الاعتماد عليها مع بيانات حقيقية.
 
 ## الميزات
@@ -65,7 +65,27 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 
 ## ما الجديد
 
-**0.1.0** هو أول إصدار، وكل ما يلي موجود فيه. والقائمة الكاملة في [CHANGELOG.md](CHANGELOG.md).
+القائمة الكاملة في [CHANGELOG.md](CHANGELOG.md).
+
+### 0.2.0
+
+> **عند الترقية:** النسخ التي يشفّرها 0.2.0 بصيغة التشفير 2، ولا يستطيع 0.1.0 قراءتها. حدّث كل جهاز
+> يستعيد قبل الاعتماد على النسخ الجديدة. أما 0.2.0 فيقرأ النسخ التي كتبها 0.1.0.
+
+**تغييرات**
+- صيغة التشفير 2: كل chunk يحمل علامة "آخر chunk" موثّقة، فالملف المبتور عند حد chunk يُرفض حتى مع
+  نهاية مزوّرة، والنسخة الفارغة تكشف كلمة المرور الخاطئة.
+- النسخ الجديدة المشفّرة بكلمة مرور تستخدم 600,000 تكرار لـ PBKDF2، وهو رقم OWASP لـ SHA-256.
+
+**إصلاحات**
+- على ويندوز، كان الملف الذي يمرّر كلمة مرور قاعدة البيانات إلى `mysqldump` قابلاً للقراءة من
+  مستخدمي الجهاز الآخرين أثناء عمل الأداة. الآن لا يقرؤه إلا مالكه.
+- كلمة مرور قاعدة البيانات التي فيها `#` كانت تُقطع في ذلك الملف فيفشل الدخول.
+- رقم تكرارات تالف في ملف مشفّر كان يعلّق الاستعادة لساعات.
+
+### 0.1.0
+
+أول إصدار.
 
 **جديد**
 - مثالان يعملان بدون أي إعداد خارجي: تطبيق سطح مكتب JavaFX وخدمة Spring Boot.
@@ -155,7 +175,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-core</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -169,12 +189,12 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-db-mysql</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-javafx</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -189,7 +209,7 @@ repositories {
     maven("https://jitpack.io")
 }
 dependencies {
-    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.1.0")
+    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.2.0")
 }
 ```
 
@@ -316,7 +336,7 @@ runButton.disableProperty().bind(service.runningProperty());
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-spring-boot-starter</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
