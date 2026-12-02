@@ -2,13 +2,10 @@
 # module as com.github.MohamedSalah-13.backup-manager-starter:<module>:<tag>.
 # https://jitpack.io/#MohamedSalah-13/backup-manager-starter
 
-# The image to build on. Java 21 itself comes from SDKMAN below, the way JitPack's docs install
-# it (https://docs.jitpack.io/building/).
+# JitPack turns this name into a Java 21 install of its own choosing. Naming an SDKMAN version
+# instead (21-open) failed: that version does not exist on JitPack's builders.
 jdk:
-  - openjdk17
-before_install:
-  - sdk install java 21-open
-  - sdk use java 21-open
+  - openjdk21
 install:
   # The docs give no default Maven version, so pin one with the wrapper.
   - mvn -B -N wrapper:wrapper -Dmaven=3.9.9
