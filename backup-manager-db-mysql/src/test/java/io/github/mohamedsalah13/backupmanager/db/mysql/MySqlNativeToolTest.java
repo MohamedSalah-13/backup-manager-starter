@@ -106,8 +106,42 @@ class MySqlNativeToolTest {
         }
     }
 
+    @Test
+    void aPasswordThatAnOptionsFileWouldMisreadStillReachesTheTools() throws Exception {
+        // Unquoted, everything from the '#' on was a comment, and the tools logged in with "p".
+        String user = "bm_q" + Long.toHexString(System.nanoTime() & 0xFFFFFFL);
+        String password = "p#ss \"quoted\" \\back w'rd";
+        try (Connection admin = server.connect("");
+             Statement statement = admin.createStatement()) {
+            statement.execute("CREATE USER '" + user + "'@'%' IDENTIFIED BY " + SqlValueWriter.quote(password));
+            statement.execute("GRANT ALL PRIVILEGES ON *.* TO '" + user + "'@'%'");
+        }
+        try {
+            BackupRecord record = backUp(MySqlBackupSource.Strategy.NATIVE_TOOL,
+                    MySqlConfig.of(server.host(), server.port(), database, user, password));
+            manager.restore(record.getId(),
+                    new RestoreEngine.RestoreOptions().setTargetOverride(restored), ProgressCallback.NOOP);
+
+            try (Connection connection = server.connect(restored);
+                 Statement statement = connection.createStatement();
+                 ResultSet rs = statement.executeQuery("SELECT COUNT(*) FROM customers")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getInt(1)).isEqualTo(2);
+            }
+        } finally {
+            try (Connection admin = server.connect("");
+                 Statement statement = admin.createStatement()) {
+                statement.execute("DROP USER IF EXISTS '" + user + "'@'%'");
+            }
+        }
+    }
+
     private BackupRecord backUp(MySqlBackupSource.Strategy strategy) {
-        MySqlConfig config = server.config(database)
+        return backUp(strategy, server.config(database));
+    }
+
+    private BackupRecord backUp(MySqlBackupSource.Strategy strategy, MySqlConfig connection) {
+        MySqlConfig config = connection
                 .setMysqldumpPath(mysqldump)
                 .setMysqlClientPath(mysqlClient);
         manager = BackupManager.builder()

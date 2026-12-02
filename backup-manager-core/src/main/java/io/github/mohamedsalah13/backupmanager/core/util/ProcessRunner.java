@@ -10,10 +10,18 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -352,33 +360,59 @@ public final class ProcessRunner {
     }
 
     /**
-     * Writes a 0600 options file, the only way to hand a MySQL client a password without
-     * exposing it in the process list.
+     * Writes an options file that only its owner can read, the only way to hand a MySQL client a
+     * password without exposing it in the process list.
+     *
+     * <p>The file is created empty, restricted, and only then written, so the password is never
+     * readable by anyone else, not even for a moment. It must not exist yet: whatever is already
+     * there under that name, a link pointing elsewhere for one, does not receive the password.
+     *
+     * @throws java.nio.file.FileAlreadyExistsException if the file exists
      */
     public static Path writeSecureOptionsFile(Path dir, String fileName, String content) throws IOException {
         Path file = dir.resolve(fileName);
-        Files.writeString(file, content, StandardCharsets.UTF_8);
+        if (Files.getFileStore(dir).supportsFileAttributeView(PosixFileAttributeView.class)) {
+            Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        } else {
+            Files.createFile(file);
+        }
         restrictToOwner(file);
+        Files.writeString(file, content, StandardCharsets.UTF_8,
+                StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
         return file;
     }
 
-    /** Best-effort owner-only permissions on both POSIX and Windows ACL filesystems. */
+    /**
+     * Leaves the file readable and writable by its owner alone.
+     *
+     * <p>On POSIX that is mode 0600. On Windows it is an access list with the owner as its only
+     * entry, replacing what the file inherited from its folder: under {@code C:\ProgramData}, for
+     * one, that lets every local user read it. {@code File.setReadable} changes nothing there.
+     * On a file system with neither, a FAT-formatted drive for one, nothing can be done and a
+     * warning says so.
+     */
     public static void restrictToOwner(Path file) {
         try {
-            var posixView = Files.getFileAttributeView(file, java.nio.file.attribute.PosixFileAttributeView.class);
-            if (posixView != null) {
-                posixView.setPermissions(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+            PosixFileAttributeView posix = Files.getFileAttributeView(file, PosixFileAttributeView.class);
+            if (posix != null) {
+                posix.setPermissions(PosixFilePermissions.fromString("rw-------"));
                 return;
             }
-            java.io.File f = file.toFile();
-            // setReadable(false, false) clears the group/other bits before re-granting the owner.
-            boolean ok = f.setReadable(false, false) && f.setWritable(false, false)
-                    && f.setReadable(true, true) && f.setWritable(true, true);
-            if (!ok) {
-                log.debug("Could not fully restrict permissions on {}", file);
+            AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class);
+            if (acl != null) {
+                AclEntry ownerOnly = AclEntry.newBuilder()
+                        .setType(AclEntryType.ALLOW)
+                        .setPrincipal(acl.getOwner())
+                        .setPermissions(EnumSet.allOf(AclEntryPermission.class))
+                        .build();
+                acl.setAcl(List.of(ownerOnly));
+                return;
             }
+            log.warn("{} cannot be restricted to its owner on this file system; other users of this"
+                    + " machine may be able to read it", file);
         } catch (IOException | UnsupportedOperationException | SecurityException e) {
-            log.debug("Could not restrict permissions on {}: {}", file, e.getMessage());
+            log.warn("Could not restrict {} to its owner; other users of this machine may be able to"
+                    + " read it: {}", file, e.toString());
         }
     }
 }
