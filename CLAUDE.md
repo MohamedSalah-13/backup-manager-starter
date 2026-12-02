@@ -176,6 +176,11 @@ interrupts the worker, but only inside `enterGuarded`/`exitGuarded` (dump, uploa
 `InterruptedException` is re-asserted only when the run was not cancelled. `disarm()` after
 verification: a run whose copies are stored must not be failed by its deadline.
 
+`ProcessRunner` enforces its own `timeout` the same way: a watcher thread kills the process tree
+at the deadline or on cancel. A timed `waitFor` alone is not enough, because stdout is read to
+the end first, and a tool that hangs while holding its output open (a `--version` probe, a dump
+waiting on a lock) never reaches it.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 

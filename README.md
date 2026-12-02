@@ -567,7 +567,7 @@ readable.
 
 ## Tests
 
-206 tests, including:
+208 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
@@ -596,7 +596,7 @@ readable.
 mvn test
 ```
 
-Twenty-two of them need a real server: thirteen MySQL, nine MariaDB. They start `mysql:8.4` and
+Twenty-three of them need a real server: fourteen MySQL, nine MariaDB. They start `mysql:8.4` and
 `mariadb:11.4` in Docker when Docker is running, which takes a few minutes, or use servers you
 already have, and are skipped when there is neither:
 

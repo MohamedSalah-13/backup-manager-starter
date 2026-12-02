@@ -77,6 +77,11 @@ public final class ProcessRunner {
         return this;
     }
 
+    /**
+     * The longest the command may run, output included: past it the process, and any process it
+     * started, is killed and the call fails, even while it is still holding its output open.
+     * Default six hours; null for no limit.
+     */
     public ProcessRunner timeout(Duration timeout) {
         this.timeout = timeout;
         return this;
@@ -142,9 +147,8 @@ public final class ProcessRunner {
 
         Deque<String> stderrTail = new ArrayDeque<>();
         Thread stderrPump = drainStderr(process, stderrTail);
-        if (cancelled != null) {
-            watchForCancel(process);
-        }
+        AtomicBoolean timedOut = new AtomicBoolean();
+        watch(process, timedOut);
 
         Thread stdinPump = null;
         if (stdinSource != null) {
@@ -168,9 +172,9 @@ public final class ProcessRunner {
                 stdinPump.join();
             }
 
-            boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (!finished) {
-                kill(process);
+            // The watcher has already killed a process that overran; this only collects it.
+            process.waitFor();
+            if (timedOut.get()) {
                 throw new IOException("Command timed out after " + timeout + ": " + maskedCommand());
             }
             if (isCancelled()) {
@@ -200,10 +204,14 @@ public final class ProcessRunner {
     }
 
     /**
-     * Kills the process as soon as the run is cancelled. Reading stdout cannot notice by itself:
-     * a tool blocked on a locked table writes nothing, so the read never returns.
+     * Kills the process as soon as the run is cancelled or the timeout passes. The thread that
+     * reads stdout cannot notice either by itself: a tool blocked on a locked table, or a
+     * {@code --version} probe that hangs, writes nothing and never closes its output, so the
+     * read never returns.
      */
-    private void watchForCancel(Process process) {
+    private void watch(Process process, AtomicBoolean timedOut) {
+        long deadline = timeout != null ? System.nanoTime() + saturatedNanos(timeout) : Long.MAX_VALUE;
+        boolean hasDeadline = timeout != null;
         Thread thread = new Thread(() -> {
             try {
                 while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
@@ -212,13 +220,27 @@ public final class ProcessRunner {
                         kill(process);
                         return;
                     }
+                    if (hasDeadline && System.nanoTime() - deadline >= 0) {
+                        timedOut.set(true);
+                        log.warn("Command ran longer than {}; killing it: {}", timeout, maskedCommand());
+                        kill(process);
+                        return;
+                    }
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-        }, "backup-proc-cancel");
+        }, "backup-proc-watch");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static long saturatedNanos(Duration duration) {
+        try {
+            return duration.toNanos();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE / 2;
+        }
     }
 
     /**
