@@ -1,0 +1,70 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Before 1.0, a minor version may still change the API.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-02
+
+The first release, published through [JitPack](https://jitpack.io/#MohamedSalah-13/backup-manager-starter).
+
+### Added
+
+- **Sources:** MySQL and MariaDB through `mysqldump` or pure JDBC; SQLite, H2 and Derby; files
+  and folders with exclude globs. Full, incremental and differential backups.
+- **Destinations:** a local folder or network share, Amazon S3 and S3-compatible services,
+  Google Drive and Dropbox, several per job.
+- **Pipeline:** gzip, bzip2 or zip compression; AES-256-GCM encryption in sealed chunks; a SHA-256
+  checksum re-verified by downloading every stored copy.
+- **Scheduling and retention:** cron, interval, daily, hourly and weekly schedules; retention by
+  count, by age and grandfather-father-son, with a minimum-kept floor. `fullEvery(n)` ends an
+  incremental chain every n runs so retention can prune the previous one.
+- **Restore:** a specific backup or the latest, to the original target or another one, falling
+  back to the next stored copy; `testRestore` decodes a backup end to end without writing.
+- **Catalog rebuild:** a manifest is stored beside every backup, and
+  `importFromDestinations(job)` rebuilds the catalog from a destination alone after the machine
+  that held it is lost.
+- **Run control:** `BackupException.Busy` refuses a second backup or restore of a busy job;
+  the job `timeout` is enforced; `BackupContext.onCancel` lets a source free whatever it is
+  blocked on when the run is cancelled or times out.
+- **Integrations:** a Spring Boot starter (auto-configuration, `application.yml`, health
+  indicator, Actuator endpoint) and JavaFX panes (dashboard, history, schedule editor).
+- Two runnable examples, a JavaFX desktop application and a Spring Boot service.
+- CI on Ubuntu and Windows, with the MySQL and MariaDB tests running against real servers in
+  Docker.
+- The Apache License 2.0.
+
+### Fixed
+
+These are fixes to the code as it stood on GitHub before this release.
+
+- Retention could delete the full or incremental backup that a kept incremental backup restores
+  through, leaving the kept one unrestorable
+  ([#1](https://github.com/MohamedSalah-13/backup-manager-starter/issues/1)).
+- A file locked by another program, or one that changed size while being read, failed the whole
+  file backup. It is now skipped or padded, reported on the record, and taken again by the next
+  incremental run ([#3](https://github.com/MohamedSalah-13/backup-manager-starter/issues/3)).
+- **The JDBC dump of a MySQL database was empty with MySQL's own driver (Connector/J)**, and still
+  reported success. Backups taken that way hold no data; take a new one
+  ([#4](https://github.com/MohamedSalah-13/backup-manager-starter/issues/4)).
+- The JDBC dump read each table at a different moment. It now reads them all in one consistent
+  snapshot ([#4](https://github.com/MohamedSalah-13/backup-manager-starter/issues/4)).
+- Restoring through MySQL's `mysql` client, backing up with MariaDB's `mysqldump`, and backing up a
+  MariaDB server with MySQL 8's `mysqldump` all failed on options the installed tool did not know
+  ([#5](https://github.com/MohamedSalah-13/backup-manager-starter/issues/5)).
+- On Linux, `mysqldump` and `mysql` with the host `localhost` used the local socket and ignored
+  the port, reaching a different server from the JDBC one, or none.
+- A `mysqldump` that hung on `--version` held the backup indefinitely.
+- A destination that was down made the job dump the database again on every retry, leaving several
+  records and several copies
+  ([#6](https://github.com/MohamedSalah-13/backup-manager-starter/issues/6)).
+- Two runs of the same job could overlap, and a second call could clear the cancel of the first
+  ([#7](https://github.com/MohamedSalah-13/backup-manager-starter/issues/7)).
+- The job `timeout` was never enforced
+  ([#8](https://github.com/MohamedSalah-13/backup-manager-starter/issues/8)).
+- A Spring application failed to start when an optional module was absent from the classpath.
+
+[Unreleased]: https://github.com/MohamedSalah-13/backup-manager-starter/compare/0.1.0...HEAD
+[0.1.0]: https://github.com/MohamedSalah-13/backup-manager-starter/releases/tag/0.1.0
