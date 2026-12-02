@@ -12,6 +12,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
 ![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
 ![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
+[![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
 
 [English](README.md) | **العربية**
 
@@ -715,17 +716,27 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
   جزئياً.
 - **شاشات JavaFX بالإنجليزية فقط**
   ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
-- **لا يوجد ملف ترخيص بعد**، فلا يحق قانونياً لغير صاحب المستودع إعادة استخدام الكود
-  ([#9](https://github.com/MohamedSalah-13/backup-manager-starter/issues/9)).
 
 ## خارطة الطريق
 
 الخطة الكاملة في [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **المتانة:** صيغة تشفير v2.
-2. **جاهزية النشر:** ترخيص، CI، اختبارات تكامل، أول إصدار منشور.
+2. **جاهزية النشر:** CI، اختبارات تكامل، أول إصدار منشور.
 3. **منتج للمستخدم النهائي:** تعويض المواعيد الفائتة، شاشات عربية و RTL، تنبيهات عند الفشل
    والتقادم، اختبار استعادة دوري، أداة استعادة مستقلة، شاشة إعدادات.
 4. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.
+
+## الترخيص
+
+المكتبة مرخّصة بـ [Apache License, Version 2.0](LICENSE). يحق لك استخدامها وتعديلها وتوزيعها،
+ومن ذلك في التطبيقات التجارية ومغلقة المصدر، بشرط أن يرافقها ملف الترخيص وملف [NOTICE](NOTICE)،
+وأن تشير إلى الملفات التي عدّلتها.
+
+الـ drivers الخاصة بـ MySQL و MariaDB اعتماديات اختيارية لها تراخيصها الخاصة (GPL-2.0 مع
+Universal FOSS Exception، و LGPL-2.1). المكتبة لا تحملها معها: التطبيق الذي يضيف أحدها يلتزم
+بترخيصه.
+
+حقوق النشر 2026 Mohamed Salah.
 
 </div>
