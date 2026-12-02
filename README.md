@@ -77,6 +77,9 @@ No release has been tagged yet. Recent changes on `main`:
 - Coordinates moved to the `io.github.mohamedsalah13` namespace.
 
 **Fixed**
+- On Linux, backing up or restoring through `mysqldump` and `mysql` with the host `localhost`
+  reached the local socket file and ignored the port: a different server from the one JDBC
+  reaches, or none. The tools now connect over TCP, like the driver.
 - A destination that is down no longer makes the job dump the database again. It is offered the
   same staged file again, alone, and the run leaves one record. Before, each retry was a whole new
   run: three dumps, three copies on the healthy destinations and three `PARTIAL` records.
@@ -570,7 +573,7 @@ readable.
 
 ## Tests
 
-210 tests, including:
+211 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows

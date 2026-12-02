@@ -101,6 +101,18 @@ class MySqlToolVersionTest {
     }
 
     @Test
+    void theToolsConnectOverTcpLikeTheJdbcDriver() {
+        // Found by CI on Linux: there the tools take host "localhost" to mean the local socket
+        // file and ignore the port, so they reached a different server from the JDBC one, or none.
+        for (String version : List.of(MYSQL_8, MARIADB_10)) {
+            assertThat(source(false).dumpCommand(MySqlToolVersion.parse(version), OPTIONS))
+                    .contains("--host=localhost", "--port=3306", "--protocol=tcp");
+        }
+        assertThat(source(false).restoreCommand(OPTIONS, "sales_copy", false))
+                .contains("--host=localhost", "--port=3306", "--protocol=tcp");
+    }
+
+    @Test
     void theRestoreCommandHoldsNothingOnlyOneVendorKnows() {
         List<String> stopping = source(false).restoreCommand(OPTIONS, "sales_copy", false);
         List<String> continuing = source(false).restoreCommand(OPTIONS, "sales_copy", true);
