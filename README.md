@@ -75,6 +75,11 @@ No release has been tagged yet. Recent changes on `main`:
 - Coordinates moved to the `io.github.mohamedsalah13` namespace.
 
 **Fixed**
+- The JDBC dump of a MySQL database was empty when MySQL's own driver (Connector/J) was used: it
+  listed no tables and still reported success. **Backups taken that way before this fix hold no
+  data; take a new one.** The `mysqldump` path was not affected.
+- The JDBC dump now reads every table in one transaction, so it is consistent while the
+  application keeps writing.
 - A Spring application no longer fails to start when an optional module (MySQL, S3, Google
   Drive, Dropbox) is absent from the classpath.
 
@@ -431,6 +436,20 @@ MySQL tools.
 Passwords are never passed as a command-line argument (visible to every user in the process
 list); they go through an options file instead.
 
+The JDBC dump reads every table in one `REPEATABLE READ` transaction opened
+`WITH CONSISTENT SNAPSHOT`, the counterpart of `mysqldump --single-transaction`. The application
+can keep writing during the backup: the dump holds the database as it was at one moment, so an
+invoice never arrives without its lines.
+
+- The snapshot covers transactional tables only (InnoDB). MyISAM, MEMORY and other
+  non-transactional tables are still in the dump, but each as it was when it was read. Their names
+  go on the record (`nonTransactionalTables`) and into the log.
+- As with `mysqldump --single-transaction`, the snapshot does not isolate the dump from
+  `ALTER TABLE`, `DROP TABLE`, `RENAME TABLE` or `TRUNCATE TABLE`. Run schema changes outside the
+  backup window.
+- With `MySqlConfig.fromDataSource(...)` the dump borrows a connection from your pool and hands
+  it back with its autocommit and isolation settings as they were.
+
 ### Files that cannot be read
 
 A file locked by another program, or one that changes while it is being read, does not fail a file
@@ -480,7 +499,7 @@ readable.
 
 ## Tests
 
-158 tests, including:
+164 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
@@ -491,6 +510,8 @@ readable.
   pruned as a whole
 - File backups with a file locked by a real Windows lock, a file that shrinks, grows or fails
   part-way, and a skipped file picked up by the next incremental run
+- A JDBC dump of a real MySQL server while another connection keeps committing invoices and
+  their lines: the restored database has no invoice without its lines
 - Losing the catalog, rebuilding it from the destination and restoring — including an encrypted
   incremental chain, and a backup disk that came back under a different path
 
@@ -498,8 +519,19 @@ readable.
 mvn test
 ```
 
-The cloud storage modules, the JavaFX module and the MySQL source against a real server have no
-automated tests yet ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
+Six of them need a real MySQL server. They start one in Docker when Docker is running, or use a
+server you already have, and are skipped when there is neither:
+
+```bash
+mvn test -Dbackup.test.mysql=localhost:3306 -Dbackup.test.mysql.user=root -Dbackup.test.mysql.password=...
+```
+
+The account must be allowed to create and drop databases. Each test works in a database of its
+own named `bm_test_...` and drops it afterwards.
+
+The cloud storage modules and the JavaFX module have no automated tests yet, and the MySQL source
+is tested only through its JDBC path against MySQL 8.0
+([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
 
 ## Operational notes
 
@@ -543,9 +575,7 @@ Sonatype, or use a domain you own instead. None of this is needed for internal u
 
 These come from a code review and are tracked as issues.
 
-- **MySQL over JDBC:** the dump is not a single consistent snapshot when the database is written
-  to during the backup ([#4](https://github.com/MohamedSalah-13/backup-manager-starter/issues/4)).
-  The `mysqldump` path has not been verified against MariaDB's client tools
+- **MariaDB:** the `mysqldump` path has not been verified against MariaDB's client tools
   ([#5](https://github.com/MohamedSalah-13/backup-manager-starter/issues/5)).
 - **Retries** repeat the whole run, including the dump, rather than only the failed upload
   ([#6](https://github.com/MohamedSalah-13/backup-manager-starter/issues/6)).
@@ -561,10 +591,9 @@ These come from a code review and are tracked as issues.
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **Restorability:** consistent JDBC dumps.
-2. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
+1. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
    encryption format v2.
-3. **Release readiness:** license, CI, integration tests, a first published release.
-4. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
+2. **Release readiness:** license, CI, integration tests, a first published release.
+3. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
    staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.
-5. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
+4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.

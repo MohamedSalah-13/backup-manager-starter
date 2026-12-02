@@ -44,6 +44,16 @@ public class MySqlBackupSource implements BackupSource {
 
     private static final Logger log = LoggerFactory.getLogger(MySqlBackupSource.class);
 
+    /** Record attribute, {@code "true"} when the JDBC dump was read in a single transaction. */
+    public static final String ATTR_CONSISTENT_SNAPSHOT = "consistentSnapshot";
+
+    /**
+     * Record attribute naming the tables a JDBC dump read outside its snapshot because their
+     * storage engine is not transactional, as {@code "name (ENGINE), name (ENGINE)"}. Absent
+     * when every table was covered.
+     */
+    public static final String ATTR_NON_TRANSACTIONAL = "nonTransactionalTables";
+
     public enum Strategy {
         /** Probe for {@code mysqldump}, fall back to JDBC. */
         AUTO,

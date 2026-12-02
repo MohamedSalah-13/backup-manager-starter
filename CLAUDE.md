@@ -137,6 +137,15 @@ the run. Skipped and incomplete names go on the record as attributes, and the ne
 takes them again by name, because their old modification time would otherwise hide them for
 ever.
 
+**The JDBC dump of MySQL is one transaction** (`MySqlJdbcDumper.dump`): `REPEATABLE READ`,
+opened `WITH CONSISTENT SNAPSHOT` before the table list is taken, so every table is read as of
+the same moment while the application keeps writing. Never run a statement inside it that
+commits implicitly (any DDL, `LOCK TABLES`). The connection may be borrowed from the
+application's pool, so autocommit and the isolation level are put back in a `finally`. Tables
+are listed from `information_schema.TABLES`, not `DatabaseMetaData.getTables`: drivers disagree
+on table type names (Connector/J has no `"BASE TABLE"`), and an unknown type matches nothing,
+which once made this dump empty and successful.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
@@ -172,6 +181,12 @@ configuration in `DemoBackupSetup`, outside the `Application` class, so a headle
 run it — worth copying for any UI code that configures the library.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
+
+`MySqlJdbcSnapshotTest` needs a real server, found by `MySqlTestServer`: the one named by
+`-Dbackup.test.mysql=host:port` (with `.user` and `.password`, default `root` and empty), else a
+Testcontainers MySQL when Docker is running, else the tests are skipped. Each test creates and
+drops its own `bm_test_*` databases. To put a write at an exact point of a dump, hook the
+`ProgressCallback`: the dumper reports each table before it reads it, on the worker thread.
 
 `examples/` is in the reactor on purpose, so the samples cannot drift from the API. Both
 examples run with no external setup; see `examples/README.md`.
