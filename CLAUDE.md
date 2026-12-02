@@ -146,6 +146,16 @@ are listed from `information_schema.TABLES`, not `DatabaseMetaData.getTables`: d
 on table type names (Connector/J has no `"BASE TABLE"`), and an unknown type matches nothing,
 which once made this dump empty and successful.
 
+**The native command lines are built for the installed vendor** (`MySqlToolVersion`, read from
+`--version`). MySQL's and MariaDB's `mysqldump` and `mysql` share names, not options, and either
+refuses to start on an option it does not know. So every option in
+`MySqlBackupSource.dumpCommand` and `restoreCommand` must exist in both, or be guarded by the
+tool version: `--set-gtid-purged` and `--column-statistics` are MySQL-only,
+`--abort-source-on-error` is MariaDB-only and is not needed (a client reading stdin stops at the
+first error unless `--force`), and `ssl-mode` in the options file is MySQL-only. Under `AUTO`, a
+`mysqldump` that fails falls back to the JDBC dump only while it has written nothing: the
+output stream is the compression and encryption pipeline and cannot be rewound.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
@@ -182,10 +192,13 @@ run it — worth copying for any UI code that configures the library.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
 
-`MySqlJdbcSnapshotTest` needs a real server, found by `MySqlTestServer`: the one named by
+The MySQL tests that need a real server get it from `MySqlTestServer`: the one named by
 `-Dbackup.test.mysql=host:port` (with `.user` and `.password`, default `root` and empty), else a
-Testcontainers MySQL when Docker is running, else the tests are skipped. Each test creates and
-drops its own `bm_test_*` databases. To put a write at an exact point of a dump, hook the
+Testcontainers MySQL when Docker is running, else the tests are skipped. `backup.test.mariadb`
+and `requireMariaDb()` do the same for MariaDB; `MariaDb*Test` subclass the MySQL test classes
+and override `findServer()`, so a test added to the parent runs against both servers. Each test
+creates and drops its own `bm_test_*` databases. `MySqlToolFallbackTest` stands in for a broken
+`mysqldump` with a generated script (`.cmd` on Windows, `sh` elsewhere). To put a write at an exact point of a dump, hook the
 `ProgressCallback`: the dumper reports each table before it reads it, on the worker thread.
 
 `examples/` is in the reactor on purpose, so the samples cannot drift from the API. Both

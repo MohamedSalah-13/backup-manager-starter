@@ -75,6 +75,10 @@ No release has been tagged yet. Recent changes on `main`:
 - Coordinates moved to the `io.github.mohamedsalah13` namespace.
 
 **Fixed**
+- Restoring through the `mysql` client always failed with MySQL's own tools: the command line
+  carried an option only MariaDB's client knows. Backing up through `mysqldump` always failed
+  with MariaDB's tools, for the mirror-image reason, and with MySQL 8's tools against a MariaDB
+  server. The command line is now built for the tools that are installed.
 - The JDBC dump of a MySQL database was empty when MySQL's own driver (Connector/J) was used: it
   listed no tables and still reported success. **Backups taken that way before this fix hold no
   data; take a new one.** The `mysqldump` path was not affected.
@@ -433,6 +437,19 @@ files on metered links.
 JDBC. That is what lets the library work on a customer machine installed from an MSI with no
 MySQL tools.
 
+The tools can be MySQL's or MariaDB's. They share names but no longer accept the same options,
+and a tool refuses to start on an option it does not know, so the library reads `--version` and
+builds the command line for the vendor and release it finds. The record says which it was
+(`dumpTool`, for example `MariaDB 10.11`).
+
+- If `mysqldump` is installed but fails before writing anything (a login method it cannot use, an
+  option it rejects), `AUTO` takes that backup over JDBC instead and puts what the tool said on
+  the record (`nativeToolError`). `Strategy.NATIVE_TOOL` never does this: it fails.
+- Some recent MariaDB installs (the official 11.4 Docker image, for one) have `mariadb-dump` and
+  `mariadb` only, without the old names. `AUTO` then finds no `mysqldump` and uses JDBC. To use
+  the tools, name them:
+  `config.setMysqldumpPath("mariadb-dump").setMysqlClientPath("mariadb")`.
+
 Passwords are never passed as a command-line argument (visible to every user in the process
 list); they go through an options file instead.
 
@@ -499,7 +516,7 @@ readable.
 
 ## Tests
 
-164 tests, including:
+186 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
@@ -512,6 +529,9 @@ readable.
   part-way, and a skipped file picked up by the next incremental run
 - A JDBC dump of a real MySQL server while another connection keeps committing invoices and
   their lines: the restored database has no invoice without its lines
+- The same against a MariaDB server, through MySQL's JDBC driver and through MariaDB's own
+- Backup and restore through the installed `mysqldump` and `mysql` client, against MySQL and
+  against MariaDB, and a `mysqldump` that fails being replaced by the JDBC dump
 - Losing the catalog, rebuilding it from the destination and restoring — including an encrypted
   incremental chain, and a backup disk that came back under a different path
 
@@ -519,18 +539,22 @@ readable.
 mvn test
 ```
 
-Six of them need a real MySQL server. They start one in Docker when Docker is running, or use a
-server you already have, and are skipped when there is neither:
+Nineteen of them need a real server: eleven MySQL, eight MariaDB. They start `mysql:8.4` and
+`mariadb:11.4` in Docker when Docker is running, which takes a few minutes, or use servers you
+already have, and are skipped when there is neither:
 
 ```bash
 mvn test -Dbackup.test.mysql=localhost:3306 -Dbackup.test.mysql.user=root -Dbackup.test.mysql.password=...
+mvn test -Dbackup.test.mariadb=localhost:3307 -Dbackup.test.mariadb.user=root -Dbackup.test.mariadb.password=...
 ```
 
 The account must be allowed to create and drop databases. Each test works in a database of its
-own named `bm_test_...` and drops it afterwards.
+own named `bm_test_...` and drops it afterwards. The two tests of the command-line tools also
+need `mysqldump` and `mysql` installed; `-Dbackup.test.mysqldump=...` and
+`-Dbackup.test.mysqlclient=...` name them when they are not on `PATH`.
 
-The cloud storage modules and the JavaFX module have no automated tests yet, and the MySQL source
-is tested only through its JDBC path against MySQL 8.0
+The cloud storage modules and the JavaFX module have no automated tests yet. MariaDB's own
+command-line tools were checked by hand against MariaDB 11.4, not by an automated test
 ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
 
 ## Operational notes
@@ -575,8 +599,6 @@ Sonatype, or use a domain you own instead. None of this is needed for internal u
 
 These come from a code review and are tracked as issues.
 
-- **MariaDB:** the `mysqldump` path has not been verified against MariaDB's client tools
-  ([#5](https://github.com/MohamedSalah-13/backup-manager-starter/issues/5)).
 - **Retries** repeat the whole run, including the dump, rather than only the failed upload
   ([#6](https://github.com/MohamedSalah-13/backup-manager-starter/issues/6)).
 - **The same job can run twice at once**, and the job `timeout` setting is not enforced

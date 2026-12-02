@@ -73,6 +73,9 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 - الإحداثيات انتقلت إلى النطاق `io.github.mohamedsalah13`.
 
 **إصلاحات**
+- الاستعادة عبر أداة `mysql` كانت تفشل دائماً مع أدوات MySQL نفسها: سطر الأوامر كان يحمل خياراً
+  لا تعرفه إلا أداة MariaDB. والنسخ عبر `mysqldump` كان يفشل دائماً مع أدوات MariaDB للسبب
+  المعاكس، ومع أدوات MySQL 8 ضد سيرفر MariaDB. سطر الأوامر يُبنى الآن للأدوات المثبتة فعلاً.
 - الـ dump عبر JDBC لقاعدة MySQL كان يخرج فارغاً مع الـ driver الرسمي لـ MySQL (Connector/J): لا
   يسرد أي جدول ومع ذلك يسجّل نجاحاً. **النسخ المأخوذة بهذا المسار قبل الإصلاح لا تحوي بيانات؛ خذ
   نسخة جديدة.** مسار `mysqldump` لم يتأثر.
@@ -482,6 +485,18 @@ RetentionRule.keepLast(5).setMaxAge(Duration.ofDays(30)).setMinimumKept(3)
 `Strategy.AUTO` يبحث عن `mysqldump`، وإن لم يجده يولّد الـ dump عبر JDBC خالص.
 هذا ما يجعل المكتبة تعمل على جهاز عميل مثبَّت من MSI بدون أدوات MySQL.
 
+الأدوات قد تكون أدوات MySQL أو أدوات MariaDB. الأسماء واحدة لكن الخيارات لم تعد واحدة، والأداة
+ترفض أن تعمل إذا رأت خياراً لا تعرفه، فالمكتبة تقرأ مخرجات `--version` وتبني سطر الأوامر للنوع
+والإصدار الموجودين. والسجل يذكر أيهما كان (`dumpTool`، مثل `MariaDB 10.11`).
+
+- إذا كانت `mysqldump` مثبتة لكنها فشلت قبل أن تكتب شيئاً (طريقة دخول لا تدعمها، أو خيار ترفضه)،
+  يأخذ `AUTO` تلك النسخة عبر JDBC ويسجّل ما قالته الأداة على السجل (`nativeToolError`). أما
+  `Strategy.NATIVE_TOOL` فلا يفعل ذلك أبداً: يفشل.
+- بعض تثبيتات MariaDB الحديثة (صورة Docker الرسمية 11.4 مثلاً) فيها `mariadb-dump` و`mariadb`
+  فقط، بدون الأسماء القديمة. عندها لا يجد `AUTO` الأداة `mysqldump` فيستخدم JDBC. لاستخدام
+  الأدوات سمِّها:
+  `config.setMysqldumpPath("mariadb-dump").setMysqlClientPath("mariadb")`.
+
 كلمات المرور لا تُمرَّر أبداً كوسيط سطر أوامر (مرئية في قائمة العمليات لكل مستخدم)، بل عبر
 ملف خيارات.
 
@@ -549,7 +564,7 @@ public class SftpStorageProvider implements StorageProvider {
 
 ## الاختبارات
 
-164 اختباراً، منها:
+186 اختباراً، منها:
 - دورة تشفير كاملة على 5 ميجابايت، كلمة مرور خاطئة، عبث بالبايتات، عبث بالترويسة، ملف مبتور
 - 18 اختبار cron يشمل النطاقات الملتفة، `L`، الانتقال الصيفي، أسماء الأيام والشهور
 - نسخ واستعادة فعليان لقواعد SQLite و H2 حقيقية بصفوف حقيقية
@@ -561,6 +576,9 @@ public class SftpStorageProvider implements StorageProvider {
   وملف متخطى تأخذه النسخة التزايدية التالية
 - dump عبر JDBC لسيرفر MySQL حقيقي واتصال آخر يثبّت فواتير وبنودها بلا توقف: القاعدة المستعادة
   ليس فيها فاتورة بلا بنودها
+- الشيء نفسه على سيرفر MariaDB، بالـ driver الخاص بـ MySQL وبالـ driver الخاص بـ MariaDB
+- نسخ واستعادة عبر `mysqldump` وأداة `mysql` المثبتتين، على MySQL وعلى MariaDB، و`mysqldump`
+  فاشلة يحل محلها الـ dump عبر JDBC
 - فقد الفهرس ثم إعادة بنائه من الوجهة والاستعادة — ومنها سلسلة تزايدية مشفّرة، وقرص نسخ عاد
   تحت مسار مختلف
 
@@ -572,22 +590,26 @@ mvn test
 
 </div>
 
-ستة منها تحتاج سيرفر MySQL حقيقياً. تشغّل واحداً في Docker إن كان Docker يعمل، أو تستخدم سيرفراً
-عندك، وتُتخطى إن لم يوجد أي منهما:
+تسعة عشر منها تحتاج سيرفراً حقيقياً: أحد عشر لـ MySQL وثمانية لـ MariaDB. تشغّل `mysql:8.4`
+و`mariadb:11.4` في Docker إن كان Docker يعمل، وهذا يأخذ بضع دقائق، أو تستخدم سيرفرات عندك،
+وتُتخطى إن لم يوجد أي منهما:
 
 <div dir="ltr">
 
 ```bash
 mvn test -Dbackup.test.mysql=localhost:3306 -Dbackup.test.mysql.user=root -Dbackup.test.mysql.password=...
+mvn test -Dbackup.test.mariadb=localhost:3307 -Dbackup.test.mariadb.user=root -Dbackup.test.mariadb.password=...
 ```
 
 </div>
 
 يجب أن يملك الحساب صلاحية إنشاء قواعد البيانات وحذفها. كل اختبار يعمل في قاعدة خاصة به اسمها
-`bm_test_...` ويحذفها بعد انتهائه.
+`bm_test_...` ويحذفها بعد انتهائه. واختبارا أدوات سطر الأوامر يحتاجان أيضاً `mysqldump` و`mysql`
+مثبتتين؛ `-Dbackup.test.mysqldump=...` و`-Dbackup.test.mysqlclient=...` يحددان مكانهما إن لم
+تكونا على `PATH`.
 
-موديولات التخزين السحابي وموديول JavaFX ليس لها اختبارات آلية بعد، ومصدر MySQL مختبر عبر مسار
-JDBC فقط وعلى MySQL 8.0
+موديولات التخزين السحابي وموديول JavaFX ليس لها اختبارات آلية بعد. وأدوات سطر الأوامر الخاصة
+بـ MariaDB جُرّبت يدوياً على MariaDB 11.4، لا باختبار آلي
 ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
 
 ## ملاحظات تشغيلية
@@ -633,8 +655,6 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 
 هذه نتائج مراجعة للكود، وكل منها مسجَّل كـ issue.
 
-- **MariaDB:** مسار `mysqldump` لم يُتحقق منه مع أدوات MariaDB
-  ([#5](https://github.com/MohamedSalah-13/backup-manager-starter/issues/5)).
 - **إعادة المحاولة** تعيد التشغيل كله بما فيه الـ dump، لا الرفع الفاشل فقط
   ([#6](https://github.com/MohamedSalah-13/backup-manager-starter/issues/6)).
 - **المهمة نفسها قد تعمل مرتين في وقت واحد**، والإعداد `timeout` غير مطبّق

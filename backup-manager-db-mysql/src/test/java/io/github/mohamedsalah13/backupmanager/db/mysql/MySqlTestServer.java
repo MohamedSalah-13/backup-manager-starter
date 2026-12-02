@@ -2,64 +2,82 @@ package io.github.mohamedsalah13.backupmanager.db.mysql;
 
 import org.junit.jupiter.api.Assumptions;
 import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.JdbcDatabaseContainer;
+import org.testcontainers.mariadb.MariaDBContainer;
 import org.testcontainers.mysql.MySQLContainer;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
- * Finds a real MySQL server for the integration tests, or skips them.
+ * Finds a real MySQL or MariaDB server for the integration tests, or skips them.
  *
  * <p>A server you already run wins: pass {@code -Dbackup.test.mysql=host:port} (or the
  * environment variable {@code BACKUP_TEST_MYSQL}), with {@code backup.test.mysql.user} and
  * {@code backup.test.mysql.password} when they are not {@code root} and empty. The account must
  * be allowed to create and drop databases; every test works in a database of its own, named
- * {@code bm_test_...}, and drops it afterwards.
+ * {@code bm_test_...}, and drops it afterwards. {@code backup.test.mariadb} does the same for
+ * the MariaDB tests.
  *
- * <p>Otherwise a MySQL container is started when Docker is running. With neither, the tests
- * are skipped rather than failed.
+ * <p>Otherwise a container is started when Docker is running. With neither, the tests are
+ * skipped rather than failed.
  */
 final class MySqlTestServer {
 
-    private static final String IMAGE = "mysql:8.4";
+    private static final String MYSQL_IMAGE = "mysql:8.4";
+    private static final String MARIADB_IMAGE = "mariadb:11.4";
 
-    private static Server server;
-    private static boolean looked;
+    /** One lookup per vendor for the whole run; a null value means "looked, found nothing". */
+    private static final Map<String, Server> FOUND = new HashMap<>();
 
     private MySqlTestServer() {
     }
 
-    static synchronized Server require() {
-        if (!looked) {
-            looked = true;
-            server = find();
+    static Server require() {
+        return require("backup.test.mysql", "MySQL",
+                () -> new MySQLContainer(MYSQL_IMAGE).withUsername("root"));
+    }
+
+    static Server requireMariaDb() {
+        return require("backup.test.mariadb", "MariaDB",
+                () -> new MariaDBContainer(MARIADB_IMAGE).withUsername("root"));
+    }
+
+    private static synchronized Server require(String key, String vendor,
+                                               Supplier<JdbcDatabaseContainer<?>> container) {
+        if (!FOUND.containsKey(key)) {
+            FOUND.put(key, find(key, container));
         }
+        Server server = FOUND.get(key);
         Assumptions.assumeTrue(server != null,
-                "No MySQL server to test against: start Docker, or pass -Dbackup.test.mysql=host:port");
+                "No " + vendor + " server to test against: start Docker, or pass -D" + key + "=host:port");
         return server;
     }
 
-    private static Server find() {
-        String address = setting("backup.test.mysql");
+    private static Server find(String key, Supplier<JdbcDatabaseContainer<?>> container) {
+        String address = setting(key);
         if (address != null) {
             int colon = address.lastIndexOf(':');
             String host = colon < 0 ? address : address.substring(0, colon);
             int port = colon < 0 ? 3306 : Integer.parseInt(address.substring(colon + 1));
-            String user = setting("backup.test.mysql.user");
-            String password = setting("backup.test.mysql.password");
+            String user = setting(key + ".user");
+            String password = setting(key + ".password");
             return new Server(host, port, user != null ? user : "root", password != null ? password : "");
         }
         if (!DockerClientFactory.instance().isDockerAvailable()) {
             return null;
         }
         // Never stopped by hand: Testcontainers removes it when the JVM exits.
-        MySQLContainer container = new MySQLContainer(IMAGE).withUsername("root");
-        container.start();
-        return new Server(container.getHost(), container.getMappedPort(3306), "root", container.getPassword());
+        JdbcDatabaseContainer<?> started = container.get();
+        started.start();
+        return new Server(started.getHost(), started.getMappedPort(3306), "root", started.getPassword());
     }
 
     private static String setting(String key) {
