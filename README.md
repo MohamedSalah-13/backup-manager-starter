@@ -426,12 +426,18 @@ swallow a tag failure entirely.
 Here every 1 MiB chunk is sealed on its own:
 - Memory use stays flat however large the file is
 - Corruption is caught within one chunk
-- An explicit end marker catches files cut short by a failed upload
-- The header and the chunk index are part of the AAD, so header tampering and chunk reordering
-  are detected
+- The header, the chunk index and a "last chunk" flag are part of each chunk's AAD, the way the
+  STREAM construction does it. Header tampering, reordering and truncation are all detected,
+  including a file deliberately cut at a chunk boundary, and nothing may follow the last chunk.
+- An empty backup still carries one sealed chunk, so a wrong password is caught even then
 
-Key derivation: PBKDF2-HMAC-SHA256 with 210,000 iterations. The iteration count is stored in the
-file, so raising the default later does not break old backups.
+Key derivation: PBKDF2-HMAC-SHA256 with 600,000 iterations, OWASP's figure for SHA-256. The
+iteration count is stored in the file, so changing the default never breaks old backups.
+
+This is format 2, written since 0.2.0. Backups written by 0.1.0 are in format 1 and still restore.
+Format 1 marked its end with a frame no tag covered, so a file cut at a chunk boundary could pass
+decryption; the SHA-256 checksum the catalog keeps for every backup still catches that on a
+normal restore.
 
 > **If the password is lost, the backups cannot be recovered — by design.** Store it separately
 > from the backups.
@@ -604,8 +610,10 @@ readable.
 
 ## Tests
 
-211 tests, including:
+219 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
+- A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
+  artifacts written in format 1 by 0.1.0 still decrypting
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
 - A consistent SQLite snapshot while an uncommitted transaction is open

@@ -111,11 +111,16 @@ be thread-safe. `BackupListener` exceptions are logged and swallowed by `Listene
 ## Invariants that are easy to break
 
 **Encryption wire format** (`AesGcmEncryptor`): magic `BMENC`, version byte, KDF id,
-iteration count, salt, nonce prefix, chunk size; then length-prefixed AES-GCM chunks; then a
-zero-length terminator. Changing this format orphans every existing backup. The PBKDF2
-iteration count is read from the artifact, not from config, so raising the default stays
-backward compatible. The header and chunk index are AAD — that is what makes header tampering
-and chunk reordering detectable.
+iteration count, salt, nonce prefix, chunk size; then chunks. Format 2 (written since 0.2.0)
+frames each chunk as `last(1) | length(4) | ciphertext+tag` and seals it with header + index +
+`last` as AAD; every chunk but the last holds exactly `chunkSize` bytes, the last is always
+written (empty if need be), and nothing may follow it. Format 1 (0.1.0) used header + index as
+AAD and ended with an unauthenticated zero-length frame; it must stay readable, and the fixtures
+in `src/test/resources/crypto/` are real format 1 output that proves it. A new format gets a
+new version byte and a reader beside the old ones, never a change to an existing one. The
+iteration count is read from the artifact, not from config, and is bounded
+(`MAX_ITERATIONS`) before any derivation, because the header is only authenticated once a key
+exists.
 
 **Restore uses the record's codec, not the job's.** `Compressors.byId(record.getCompressorId())`.
 A job whose compression setting changed must still read what it wrote last month. New
