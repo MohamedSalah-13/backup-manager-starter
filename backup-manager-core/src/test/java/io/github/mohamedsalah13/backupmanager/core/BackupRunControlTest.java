@@ -231,6 +231,47 @@ class BackupRunControlTest {
     }
 
     @Test
+    void aQueuedRunCalledOffBeforeItStartsLeavesTheJobFree() throws Exception {
+        // Found in review of PR #31: a cancelled future never runs its task, so the task's own
+        // cleanup never released the job, and it stayed busy until the application restarted.
+        ControlledSource invoices = new ControlledSource();
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("mgr"))
+                .parallelism(1)
+                .job(job().destination(disk()).build())
+                .job(BackupJob.builder("invoices").source(invoices).destination(disk()).build())
+                .build();
+        source.holdDumps();
+        CompletableFuture<BackupRecord> occupying = manager.backupAsync(JOB);
+        source.awaitDump();
+
+        // The only worker is taken, so this run waits in the queue, and is called off there.
+        CompletableFuture<BackupRecord> queued = manager.backupAsync("invoices");
+        assertThat(queued.cancel(false)).isTrue();
+
+        assertThat(manager.isRunning("invoices")).isFalse();
+        source.releaseDumps();
+        occupying.get(10, TimeUnit.SECONDS);
+        assertThat(invoices.dumps).hasValue(0);
+        assertThat(manager.backupNow("invoices").getStatus()).isEqualTo(BackupStatus.SUCCESS);
+    }
+
+    @Test
+    void cancellingTheFutureOfARunningBackupStopsTheBackup() throws Exception {
+        start(job().destination(disk()));
+        source.holdDumps();
+        CompletableFuture<BackupRecord> running = manager.backupAsync(JOB);
+        source.awaitDump();
+
+        assertThat(running.cancel(true)).isTrue();
+        source.releaseDumps();
+
+        waitUntil(() -> !manager.isRunning(JOB));
+        assertThat(manager.history(JOB)).extracting(BackupRecord::getStatus)
+                .containsExactly(BackupStatus.CANCELLED);
+    }
+
+    @Test
     void anotherJobRunsWhileOneIsBusy() throws Exception {
         ControlledSource otherSource = new ControlledSource();
         manager = BackupManager.builder()
@@ -371,6 +412,14 @@ class BackupRunControlTest {
             return files.filter(Files::isRegularFile)
                     .filter(p -> !BackupManifest.isManifest(p.getFileName().toString()))
                     .toList();
+        }
+    }
+
+    private static void waitUntil(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!condition.getAsBoolean()) {
+            assertThat(System.nanoTime() - deadline).as("reached within 10 s").isNegative();
+            Thread.sleep(20);
         }
     }
 
