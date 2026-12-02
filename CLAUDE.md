@@ -39,6 +39,13 @@ mvn -pl backup-manager-core test -Dtest=CronExpressionTest#handlesLastDayOfMonth
 
 Java 21, Maven 3.9+. There is no linter configured.
 
+CI (`.github/workflows/ci.yml`) runs `mvn -B -ntp verify` on `ubuntu-latest` and
+`windows-latest` for every pull request and every push to `main`. Ubuntu is the only place the
+MySQL and MariaDB tests run, in Docker; on Windows `MySqlTestServer` sees that Docker runs Windows
+containers and skips them. A test that only fails on Linux (a path, a `sh` script, file
+permissions) shows up there and nowhere on a Windows workstation, so read the Ubuntu job before
+assuming a failure is flaky.
+
 ## Module layout and the dependency rule
 
 ```

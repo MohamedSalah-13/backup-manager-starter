@@ -226,6 +226,10 @@ public class MySqlBackupSource implements BackupSource {
         command.add("--defaults-extra-file=" + optionsFile.toAbsolutePath());
         command.add("--host=" + config.getHost());
         command.add("--port=" + config.getPort());
+        // On Unix the tools take host "localhost" to mean the local socket file and ignore the
+        // port, which can reach a different server from the one the JDBC driver reaches over TCP.
+        // Both vendors' tools know this option; they spell its values in lower case.
+        command.add("--protocol=tcp");
         // Consistent snapshot on InnoDB without locking writers out of the application.
         command.add("--single-transaction");
         command.add("--quick");
@@ -397,6 +401,7 @@ public class MySqlBackupSource implements BackupSource {
         command.add("--defaults-extra-file=" + optionsFile.toAbsolutePath());
         command.add("--host=" + config.getHost());
         command.add("--port=" + config.getPort());
+        command.add("--protocol=tcp");
         command.add("--default-character-set=utf8mb4");
         if (continueOnError) {
             command.add("--force");
