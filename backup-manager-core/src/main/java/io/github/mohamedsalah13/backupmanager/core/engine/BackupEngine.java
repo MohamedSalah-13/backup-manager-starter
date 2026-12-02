@@ -30,7 +30,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -41,12 +43,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>The artifact is staged to a local temporary file before it is uploaded. Streaming
  * straight to each destination would be leaner, but staging buys three things that matter
  * more: the checksum is known before anything is published, a second destination costs
- * one more copy rather than one more dump, and a failed upload can be retried without
- * touching the source database again.
+ * one more copy rather than one more dump, and a failed upload is retried from the staged
+ * file without touching the source database again.
  */
 public class BackupEngine {
 
     private static final Logger log = LoggerFactory.getLogger(BackupEngine.class);
+
+    /** Record attribute: how many tries the dump took, present only when it took more than one. */
+    public static final String ATTR_DUMP_ATTEMPTS = "dumpAttempts";
 
     private final BackupCatalog catalog;
     private final ListenerDispatcher listeners;
@@ -67,7 +72,13 @@ public class BackupEngine {
     }
 
     /**
-     * Executes a job, retrying up to {@link BackupJob#getMaxRetries()} times.
+     * Executes a job and records the outcome: one run, one record.
+     *
+     * <p>A step that fails is tried again on its own, up to {@link BackupJob#getMaxRetries()}
+     * times with {@link BackupJob#getRetryDelay()} between tries. A failed dump is taken again
+     * from the start. A destination that refuses the artifact is offered the same staged file
+     * again, and only that destination: the database is not read three times because a NAS is
+     * switched off. {@link BackupJob#getTimeout()} bounds the whole run, waits included.
      *
      * @return the record, saved in the catalog whatever the outcome — a failed run is
      *         evidence and belongs in the history too
@@ -75,51 +86,169 @@ public class BackupEngine {
     public BackupRecord run(BackupJob job, BackupType type,
                             ProgressCallback progress, AtomicBoolean cancelFlag) {
 
-        BackupType effectiveType = type != null ? type : job.getDefaultType();
+        BackupType requested = type != null ? type : job.getDefaultType();
         AtomicBoolean cancelled = cancelFlag != null ? cancelFlag : new AtomicBoolean(false);
         ProgressCallback callback = progress != null ? progress : ProgressCallback.NOOP;
         ProgressCallback combined = callback.andThen(listeners::onProgress);
 
+        BackupRecord record = newRecord(job, requested);
+        listeners.onStarted(job.getName(), record);
+        record.setStatus(BackupStatus.RUNNING);
+
+        try (RunWatchdog watchdog = RunWatchdog.start(
+                job.getName(), job.getTimeout(), cancelled, Thread.currentThread())) {
+            return execute(job, record, requested, combined, cancelled, watchdog);
+        }
+    }
+
+    private BackupRecord execute(BackupJob job, BackupRecord record, BackupType requested,
+                                 ProgressCallback progress, AtomicBoolean cancelled,
+                                 RunWatchdog watchdog) {
         int attempts = job.getMaxRetries() + 1;
-        BackupRecord lastRecord = null;
-        Throwable lastError = null;
-
-        for (int attempt = 1; attempt <= attempts; attempt++) {
-            if (cancelled.get()) {
-                break;
-            }
+        for (int attempt = 1; ; attempt++) {
             if (attempt > 1) {
-                log.info("Retrying job '{}' (attempt {} of {})", job.getName(), attempt, attempts);
+                log.info("Retrying the dump of job '{}' (attempt {} of {})", job.getName(), attempt, attempts);
+                progress.report(job.getName(), BackupPhase.PREPARING,
+                        "Retrying the dump (attempt " + attempt + " of " + attempts + ")");
                 if (!sleepBetweenRetries(job, cancelled)) {
-                    break;
+                    return finishStopped(job, record, progress, watchdog);
                 }
             }
-            try {
-                BackupRecord record = runOnce(job, effectiveType, combined, cancelled);
-                if (record.getStatus() == BackupStatus.SUCCESS
-                        || record.getStatus() == BackupStatus.CANCELLED) {
-                    return record;
-                }
-                // PARTIAL and FAILED are worth another attempt; keep the record either way.
-                lastRecord = record;
-                lastError = record.getErrorMessage() != null
-                        ? new BackupException(record.getErrorMessage()) : null;
-            } catch (RuntimeException e) {
-                lastError = e;
-                log.warn("Job '{}' attempt {} failed: {}", job.getName(), attempt, e.toString());
+            if (cancelled.get()) {
+                return finishStopped(job, record, progress, watchdog);
             }
-        }
 
-        if (lastRecord != null) {
-            return lastRecord;
+            Path workDir = null;
+            boolean staged = false;
+            try {
+                record.setErrorMessage(null);
+                record.setType(requested);
+                record.setBaseRecordId(null);
+                BackupType type = requested;
+
+                progress.report(job.getName(), BackupPhase.PREPARING, "Validating source and destinations");
+                BackupSource source = job.getSource();
+                source.validate();
+                initDestinations(job);
+
+                BackupRecord baseRecord = resolveBaseRecord(job, type).orElse(null);
+                if (type.requiresChain() && baseRecord != null && isFullBackupDue(job)) {
+                    // Ending the chain here is what lets retention prune the previous one.
+                    log.info("Job '{}' takes a FULL backup every {} runs; this run starts a new chain",
+                            job.getName(), job.getFullEvery());
+                    baseRecord = null;
+                    type = BackupType.FULL;
+                    record.setType(BackupType.FULL);
+                } else if (type.requiresChain() && baseRecord == null) {
+                    log.info("No base backup for job '{}'; promoting this run to FULL", job.getName());
+                    type = BackupType.FULL;
+                    record.setType(BackupType.FULL);
+                }
+                if (baseRecord != null) {
+                    record.setBaseRecordId(baseRecord.getId());
+                }
+
+                workDir = Files.createDirectories(
+                        workRoot.resolve("run-" + record.getId()));
+
+                String artifactName = FileNames.artifactName(
+                        job.getName(), record.getStartedAt(), zone,
+                        source.defaultExtension(),
+                        job.getCompressor().extension(),
+                        job.getEncryptor().extension());
+                record.setFileName(artifactName);
+                record.setCompressorId(job.getCompressor().id());
+                record.setEncrypted(job.getEncryptor().isEnabled());
+
+                Path staging = workDir.resolve(artifactName);
+
+                // --- dump -> compress -> encrypt -> digest -> staging file ---
+                progress.report(job.getName(), BackupPhase.DUMPING, "Reading " + source.describe());
+                long rawBytes;
+                watchdog.enterGuarded();
+                try {
+                    rawBytes = writeArtifact(job, source, type, baseRecord, staging, record,
+                            progress, cancelled, watchdog);
+                } finally {
+                    watchdog.exitGuarded();
+                }
+                staged = true;
+                if (attempt > 1) {
+                    record.putAttribute(ATTR_DUMP_ATTEMPTS, String.valueOf(attempt));
+                }
+
+                if (cancelled.get()) {
+                    return finishStopped(job, record, progress, watchdog);
+                }
+
+                record.setRawSize(rawBytes);
+                record.setStoredSize(Files.size(staging));
+                log.info("Job '{}' produced {} ({} raw, {} stored)", job.getName(), artifactName,
+                        FileNames.humanSize(rawBytes), FileNames.humanSize(record.getStoredSize()));
+
+                // --- fan out to destinations, then check what they hold ---
+                watchdog.enterGuarded();
+                try {
+                    uploadToDestinations(job, record, staging, progress, cancelled);
+                    if (cancelled.get()) {
+                        return finishStopped(job, record, progress, watchdog);
+                    }
+
+                    applyStatus(job, record);
+
+                    if (record.getStatus().isRestorable() && job.isVerifyAfterStore()) {
+                        progress.report(job.getName(), BackupPhase.VERIFYING, "Verifying stored copies");
+                        verifyStoredCopies(job, record, workDir, progress);
+                        // Verification may have invalidated copies; recompute the status.
+                        applyStatus(job, record);
+                    }
+                } finally {
+                    watchdog.exitGuarded();
+                }
+                if (watchdog.timedOut()) {
+                    return finishStopped(job, record, progress, watchdog);
+                }
+                watchdog.disarm();
+
+                record.setFinishedAt(clock.instant());
+                saveQuietly(record);
+
+                if (record.getStatus().isRestorable()) {
+                    publishManifests(job, record, workDir);
+                    progress.report(job.getName(), BackupPhase.APPLYING_RETENTION, "Applying retention policy");
+                    applyRetention(job);
+                    progress.report(job.getName(), BackupPhase.DONE, "Backup complete");
+                    listeners.onCompleted(record);
+                } else {
+                    progress.report(job.getName(), BackupPhase.FAILED, "Backup failed");
+                    listeners.onFailed(record, new BackupException(
+                            record.getErrorMessage() != null ? record.getErrorMessage() : "Backup failed"));
+                }
+                return record;
+
+            } catch (InterruptedException e) {
+                if (!cancelled.get()) {
+                    // Not an interrupt this run asked for: whoever sent it still needs to see it.
+                    Thread.currentThread().interrupt();
+                }
+                return finishStopped(job, record, progress, watchdog);
+            } catch (Exception e) {
+                if (cancelled.get()) {
+                    // The source failed because it was stopped, and that is the outcome.
+                    return finishStopped(job, record, progress, watchdog);
+                }
+                // Only the dump is worth repeating from the start: once the artifact is staged,
+                // uploads have retried on their own, and a configuration error will not mend.
+                boolean retryable = !staged && !(e instanceof BackupException.Configuration);
+                if (!retryable || attempt >= attempts) {
+                    return finishFailed(job, record, e, progress);
+                }
+                log.warn("Job '{}': the dump failed on attempt {} of {}: {}",
+                        job.getName(), attempt, attempts, e.toString());
+            } finally {
+                FileNames.deleteQuietly(workDir);
+            }
         }
-        BackupRecord failed = newRecord(job, effectiveType);
-        failed.setStatus(BackupStatus.FAILED);
-        failed.setFinishedAt(clock.instant());
-        failed.setErrorMessage(lastError != null ? lastError.toString() : "Backup failed");
-        saveQuietly(failed);
-        listeners.onFailed(failed, lastError);
-        return failed;
     }
 
     private boolean sleepBetweenRetries(BackupJob job, AtomicBoolean cancelled) {
@@ -130,122 +259,17 @@ public class BackupEngine {
                 return false;
             }
             try {
-                long slice = Math.min(500, millis - waited);
+                long slice = Math.min(200, millis - waited);
                 Thread.sleep(slice);
                 waited += slice;
             } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+                if (!cancelled.get()) {
+                    Thread.currentThread().interrupt();
+                }
                 return false;
             }
         }
-        return true;
-    }
-
-    private BackupRecord runOnce(BackupJob job, BackupType type,
-                                 ProgressCallback progress, AtomicBoolean cancelled) {
-
-        BackupRecord record = newRecord(job, type);
-        listeners.onStarted(job.getName(), record);
-        record.setStatus(BackupStatus.RUNNING);
-
-        Path workDir = null;
-        try {
-            progress.report(job.getName(), BackupPhase.PREPARING, "Validating source and destinations");
-            BackupSource source = job.getSource();
-            source.validate();
-            initDestinations(job);
-
-            BackupRecord baseRecord = resolveBaseRecord(job, type).orElse(null);
-            if (type.requiresChain() && baseRecord != null && isFullBackupDue(job)) {
-                // Ending the chain here is what lets retention prune the previous one.
-                log.info("Job '{}' takes a FULL backup every {} runs; this run starts a new chain",
-                        job.getName(), job.getFullEvery());
-                baseRecord = null;
-                type = BackupType.FULL;
-                record.setType(BackupType.FULL);
-            } else if (type.requiresChain() && baseRecord == null) {
-                log.info("No base backup for job '{}'; promoting this run to FULL", job.getName());
-                type = BackupType.FULL;
-                record.setType(BackupType.FULL);
-            }
-            if (baseRecord != null) {
-                record.setBaseRecordId(baseRecord.getId());
-            }
-
-            workDir = Files.createDirectories(
-                    workRoot.resolve("run-" + record.getId()));
-
-            String artifactName = FileNames.artifactName(
-                    job.getName(), record.getStartedAt(), zone,
-                    source.defaultExtension(),
-                    job.getCompressor().extension(),
-                    job.getEncryptor().extension());
-            record.setFileName(artifactName);
-            record.setCompressorId(job.getCompressor().id());
-            record.setEncrypted(job.getEncryptor().isEnabled());
-
-            Path staging = workDir.resolve(artifactName);
-
-            // --- dump -> compress -> encrypt -> digest -> staging file ---
-            progress.report(job.getName(), BackupPhase.DUMPING, "Reading " + source.describe());
-            long rawBytes = writeArtifact(job, source, type, baseRecord, staging, record, progress, cancelled);
-
-            if (cancelled.get()) {
-                return finishCancelled(record);
-            }
-
-            record.setRawSize(rawBytes);
-            record.setStoredSize(Files.size(staging));
-            log.info("Job '{}' produced {} ({} raw, {} stored)", job.getName(), artifactName,
-                    FileNames.humanSize(rawBytes), FileNames.humanSize(record.getStoredSize()));
-
-            // --- fan out to destinations ---
-            uploadToDestinations(job, record, staging, progress, cancelled);
-
-            if (cancelled.get()) {
-                return finishCancelled(record);
-            }
-
-            applyStatus(job, record);
-
-            if (record.getStatus().isRestorable() && job.isVerifyAfterStore()) {
-                progress.report(job.getName(), BackupPhase.VERIFYING, "Verifying stored copies");
-                verifyStoredCopies(job, record, workDir, progress);
-                // Verification may have invalidated copies; recompute the status.
-                applyStatus(job, record);
-            }
-
-            record.setFinishedAt(clock.instant());
-            saveQuietly(record);
-
-            if (record.getStatus().isRestorable()) {
-                publishManifests(job, record, workDir);
-                progress.report(job.getName(), BackupPhase.APPLYING_RETENTION, "Applying retention policy");
-                applyRetention(job);
-                progress.report(job.getName(), BackupPhase.DONE, "Backup complete");
-                listeners.onCompleted(record);
-            } else {
-                progress.report(job.getName(), BackupPhase.FAILED, "Backup failed");
-                listeners.onFailed(record, new BackupException(
-                        record.getErrorMessage() != null ? record.getErrorMessage() : "Backup failed"));
-            }
-            return record;
-
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return finishCancelled(record);
-        } catch (Exception e) {
-            log.error("Backup job '{}' failed: {}", job.getName(), e.toString(), e);
-            record.setStatus(BackupStatus.FAILED);
-            record.setFinishedAt(clock.instant());
-            record.setErrorMessage(rootMessage(e));
-            saveQuietly(record);
-            progress.report(job.getName(), BackupPhase.FAILED, rootMessage(e));
-            listeners.onFailed(record, e);
-            return record;
-        } finally {
-            FileNames.deleteQuietly(workDir);
-        }
+        return !cancelled.get();
     }
 
     /**
@@ -257,7 +281,8 @@ public class BackupEngine {
      */
     private long writeArtifact(BackupJob job, BackupSource source, BackupType type,
                                BackupRecord baseRecord, Path staging, BackupRecord record,
-                               ProgressCallback progress, AtomicBoolean cancelled) throws Exception {
+                               ProgressCallback progress, AtomicBoolean cancelled,
+                               RunWatchdog watchdog) throws Exception {
 
         BackupContext ctx = new BackupContext(
                 job.getName(), type, staging.getParent(), progress, cancelled, baseRecord);
@@ -273,11 +298,13 @@ public class BackupEngine {
                     written -> progress.report(job.getName(), BackupPhase.DUMPING,
                             "Read " + FileNames.humanSize(written), written, source.estimateSize()));
 
+            watchdog.watch(ctx);
             try {
                 // Sources are documented not to close what they are given, but a wrapper
                 // costs nothing and removes the failure mode entirely.
                 source.dump(ctx, new NonClosingOutputStream(counting));
             } finally {
+                watchdog.watch(null);
                 // Closing the outermost stream flushes each stage's trailer in order:
                 // the compressor's, then the encryption terminator, then the digest.
                 counting.close();
@@ -291,27 +318,68 @@ public class BackupEngine {
         return rawBytes;
     }
 
+    /**
+     * Copies the staged artifact to every destination, in rounds.
+     *
+     * <p>Every destination is tried once; those that refused are tried again after the retry
+     * delay, up to {@link BackupJob#getMaxRetries()} more times, from the same staged file. A
+     * destination that is down therefore costs waiting, never another dump, and does not delay
+     * the healthy ones, which are done in the first round.
+     */
     private void uploadToDestinations(BackupJob job, BackupRecord record, Path staging,
                                       ProgressCallback progress, AtomicBoolean cancelled) {
 
         String remotePath = FileNames.remotePath(job.getPathPrefix(), record.getFileName());
+        int rounds = job.getMaxRetries() + 1;
 
-        for (StorageProvider destination : job.getDestinations()) {
-            if (cancelled.get()) {
-                return;
+        Map<StorageProvider, StoredLocation> stored = new HashMap<>();
+        Map<StorageProvider, Exception> refused = new HashMap<>();
+        List<StorageProvider> pending = new ArrayList<>(job.getDestinations());
+
+        rounds:
+        for (int round = 1; round <= rounds && !pending.isEmpty(); round++) {
+            if (round > 1) {
+                log.info("Job '{}': trying {} again (attempt {} of {})", job.getName(),
+                        pending.stream().map(StorageProvider::name).toList(), round, rounds);
+                if (!sleepBetweenRetries(job, cancelled)) {
+                    break;
+                }
             }
-            progress.report(job.getName(), BackupPhase.UPLOADING, "Storing on " + destination.name());
-            try {
-                String stored = destination.store(staging, remotePath, progress);
-                record.addLocation(StoredLocation.success(
-                        destination.name(), stored, record.getStoredSize()));
-                log.info("Job '{}' stored on '{}' at {}", job.getName(), destination.name(), stored);
-            } catch (Exception e) {
-                // One unreachable destination must not discard copies that did succeed.
-                log.error("Job '{}' could not store on '{}': {}",
-                        job.getName(), destination.name(), e.toString());
+            List<StorageProvider> failed = new ArrayList<>();
+            for (StorageProvider destination : pending) {
+                if (cancelled.get()) {
+                    break rounds;
+                }
+                progress.report(job.getName(), BackupPhase.UPLOADING, round == 1
+                        ? "Storing on " + destination.name()
+                        : "Storing on " + destination.name() + " (attempt " + round + " of " + rounds + ")");
+                try {
+                    String path = destination.store(staging, remotePath, progress);
+                    stored.put(destination, StoredLocation.success(
+                            destination.name(), path, record.getStoredSize()));
+                    refused.remove(destination);
+                    log.info("Job '{}' stored on '{}' at {}", job.getName(), destination.name(), path);
+                } catch (Exception e) {
+                    // One unreachable destination must not discard copies that did succeed.
+                    log.warn("Job '{}' could not store on '{}' (attempt {} of {}): {}",
+                            job.getName(), destination.name(), round, rounds, e.toString());
+                    refused.put(destination, e);
+                    failed.add(destination);
+                }
+            }
+            pending = failed;
+        }
+
+        // Recorded in the job's order, whatever round each copy landed in.
+        for (StorageProvider destination : job.getDestinations()) {
+            StoredLocation location = stored.get(destination);
+            if (location != null) {
+                record.addLocation(location);
+            } else if (refused.containsKey(destination)) {
+                log.error("Job '{}' gave up on '{}': {}", job.getName(), destination.name(),
+                        refused.get(destination).toString());
                 record.addLocation(StoredLocation.failure(
-                        destination.name(), remotePath, rootMessage(e)));
+                        destination.name(), remotePath, rootMessage(refused.get(destination))));
             }
         }
     }
@@ -551,6 +619,35 @@ public class BackupEngine {
         record.setSourceType(job.getSource().type());
         record.setType(type);
         record.setStartedAt(clock.instant());
+        return record;
+    }
+
+    /** Ends a run that was cancelled, or stopped by its timeout, which counts as a failure. */
+    private BackupRecord finishStopped(BackupJob job, BackupRecord record, ProgressCallback progress,
+                                       RunWatchdog watchdog) {
+        if (!watchdog.timedOut()) {
+            return finishCancelled(record);
+        }
+        String message = watchdog.timeoutMessage();
+        log.error("Backup job '{}' failed: {}", job.getName(), message);
+        record.setStatus(BackupStatus.FAILED);
+        record.setFinishedAt(clock.instant());
+        record.setErrorMessage(message);
+        saveQuietly(record);
+        progress.report(job.getName(), BackupPhase.FAILED, message);
+        listeners.onFailed(record, new BackupException(message, null, job.getName()));
+        return record;
+    }
+
+    private BackupRecord finishFailed(BackupJob job, BackupRecord record, Exception e,
+                                      ProgressCallback progress) {
+        log.error("Backup job '{}' failed: {}", job.getName(), e.toString(), e);
+        record.setStatus(BackupStatus.FAILED);
+        record.setFinishedAt(clock.instant());
+        record.setErrorMessage(rootMessage(e));
+        saveQuietly(record);
+        progress.report(job.getName(), BackupPhase.FAILED, rootMessage(e));
+        listeners.onFailed(record, e);
         return record;
     }
 

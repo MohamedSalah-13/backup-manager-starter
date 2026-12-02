@@ -62,6 +62,16 @@ public class BackupException extends RuntimeException {
         }
     }
 
+    /**
+     * The job is already backing up or restoring, so this request was refused rather than run
+     * alongside it. Nothing was started; ask again once {@code isRunning} turns false.
+     */
+    public static class Busy extends BackupException {
+        public Busy(String jobName, String message) {
+            super(message, null, jobName);
+        }
+    }
+
     /** Checksum or structural verification of a stored artifact failed. */
     public static class Verification extends BackupException {
         public Verification(String message) {

@@ -88,9 +88,10 @@ public final class ProcessRunner {
     }
 
     /**
-     * Polled between reads while piping, so a cancellation can kill a long-running dump.
-     * Takes a supplier rather than a flag so callers can delegate straight to their own
-     * state without keeping a second copy of it in sync.
+     * Watched while the command runs: once it turns true the process, and any process it
+     * started, is killed, whether or not it is writing anything. Takes a supplier rather than a
+     * flag so callers can delegate straight to their own state without keeping a second copy of
+     * it in sync.
      */
     public ProcessRunner cancelWhen(java.util.function.BooleanSupplier flag) {
         this.cancelled = flag;
@@ -141,6 +142,9 @@ public final class ProcessRunner {
 
         Deque<String> stderrTail = new ArrayDeque<>();
         Thread stderrPump = drainStderr(process, stderrTail);
+        if (cancelled != null) {
+            watchForCancel(process);
+        }
 
         Thread stdinPump = null;
         if (stdinSource != null) {
@@ -166,8 +170,11 @@ public final class ProcessRunner {
 
             boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
             if (!finished) {
-                process.destroyForcibly();
+                kill(process);
                 throw new IOException("Command timed out after " + timeout + ": " + maskedCommand());
+            }
+            if (isCancelled()) {
+                throw new IOException("Cancelled: " + maskedCommand());
             }
 
             stderrPump.join(5_000);
@@ -183,9 +190,44 @@ public final class ProcessRunner {
             return copied;
         } finally {
             if (process.isAlive()) {
-                process.destroyForcibly();
+                kill(process);
             }
         }
+    }
+
+    private boolean isCancelled() {
+        return cancelled != null && cancelled.getAsBoolean();
+    }
+
+    /**
+     * Kills the process as soon as the run is cancelled. Reading stdout cannot notice by itself:
+     * a tool blocked on a locked table writes nothing, so the read never returns.
+     */
+    private void watchForCancel(Process process) {
+        Thread thread = new Thread(() -> {
+            try {
+                while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
+                    if (isCancelled()) {
+                        log.debug("Cancelled; killing {}", maskedCommand());
+                        kill(process);
+                        return;
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "backup-proc-cancel");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * Kills the process and everything it started. A wrapper script's children otherwise keep
+     * its output pipe open, and reading it would wait for them.
+     */
+    private static void kill(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
     }
 
     private long copyStdout(Process process, OutputStream out) throws IOException {
@@ -195,8 +237,8 @@ public final class ProcessRunner {
         try (InputStream stdout = process.getInputStream()) {
             int read;
             while ((read = stdout.read(buffer)) != -1) {
-                if (cancelled != null && cancelled.getAsBoolean()) {
-                    process.destroyForcibly();
+                if (isCancelled()) {
+                    kill(process);
                     throw new IOException("Cancelled: " + maskedCommand());
                 }
                 out.write(buffer, 0, read);

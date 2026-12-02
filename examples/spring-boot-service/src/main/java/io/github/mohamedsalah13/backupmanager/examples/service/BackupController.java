@@ -2,11 +2,13 @@ package io.github.mohamedsalah13.backupmanager.examples.service;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.engine.RestoreEngine;
+import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -96,6 +98,13 @@ public class BackupController {
         log.warn("Restoring backup {} over the live database", id);
         backups.restore(id, new RestoreEngine.RestoreOptions(), null);
         return Map.of("id", id, "restored", true);
+    }
+
+    /** The job is already backing up or restoring: 409, and nothing was started. */
+    @ExceptionHandler(BackupException.Busy.class)
+    public ResponseEntity<Map<String, Object>> busy(BackupException.Busy e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Map.of("job", e.getJobName(), "error", e.getMessage()));
     }
 
     private static Map<String, Object> describe(BackupRecord record) {

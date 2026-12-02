@@ -6,7 +6,9 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,6 +28,8 @@ public final class BackupContext {
     private final BackupRecord baseRecord;
     private final Instant startedAt = Instant.now();
     private final Map<String, String> producedAttributes = new LinkedHashMap<>();
+    private final List<Runnable> cancelActions = new ArrayList<>();
+    private boolean cancelActionsFired;
 
     public BackupContext(String jobName, BackupType type, Path workDir,
                          ProgressCallback progress, AtomicBoolean cancelled, BackupRecord baseRecord) {
@@ -84,6 +88,70 @@ public final class BackupContext {
         if (cancelled.get()) {
             throw new InterruptedException("Backup cancelled: " + jobName);
         }
+    }
+
+    /**
+     * Registers something to run, from another thread, as soon as this run is cancelled or
+     * overruns its job's timeout.
+     *
+     * <p>Checking {@link #isCancelled()} between units of work is enough while the work moves.
+     * It is not enough when the source is blocked inside one call: a query waiting on a locked
+     * table, an external tool that has stopped writing. The action is what frees it, by closing
+     * the connection or killing the process, so the blocked call fails and the run can end.
+     *
+     * <p>The action must be quick and must not wait for the source. If the run is already
+     * cancelled it runs at once, on the calling thread. Close the returned registration when the
+     * resource is released, so the action cannot fire on something that no longer belongs to
+     * this run, such as a connection already handed back to a pool.
+     */
+    public CancelRegistration onCancel(Runnable action) {
+        synchronized (cancelActions) {
+            if (!cancelActionsFired) {
+                cancelActions.add(action);
+                return () -> {
+                    synchronized (cancelActions) {
+                        cancelActions.remove(action);
+                    }
+                };
+            }
+        }
+        runQuietly(action);
+        return () -> {
+        };
+    }
+
+    /**
+     * Runs every registered cancel action, once. Called by the engine when the run is stopped;
+     * sources have no reason to call it.
+     */
+    public void fireCancelActions() {
+        List<Runnable> actions;
+        synchronized (cancelActions) {
+            if (cancelActionsFired) {
+                return;
+            }
+            cancelActionsFired = true;
+            actions = List.copyOf(cancelActions);
+            cancelActions.clear();
+        }
+        actions.forEach(BackupContext::runQuietly);
+    }
+
+    private static void runQuietly(Runnable action) {
+        try {
+            action.run();
+        } catch (RuntimeException e) {
+            // Freeing a blocked source is best effort; the run is ending either way.
+            org.slf4j.LoggerFactory.getLogger(BackupContext.class)
+                    .debug("A cancel action failed: {}", e.toString());
+        }
+    }
+
+    /** Undoes an {@link #onCancel} registration. */
+    @FunctionalInterface
+    public interface CancelRegistration extends AutoCloseable {
+        @Override
+        void close();
     }
 
     public void report(BackupPhase phase, String detail) {

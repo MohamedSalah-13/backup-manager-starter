@@ -61,7 +61,7 @@ through it.
 
 ## The pipeline
 
-`BackupEngine.runOnce` is the spine; reading it explains most of the system.
+`BackupEngine.execute` is the spine; reading it explains most of the system.
 
 ```
 source.dump → Compressor → Encryptor → DigestOutputStream → staging file
@@ -77,6 +77,12 @@ Order is load-bearing:
 - **Staging to a local file before upload** — the checksum is known before anything is
   published, a second destination costs one more copy rather than another database dump,
   and a failed upload retries without touching the source again.
+
+One run is one record. `maxRetries` applies per step: the dump is retried from the start only
+while nothing is staged (and never for `BackupException.Configuration`); after that, only the
+destinations that refused are retried, in rounds, from the same staged file
+(`uploadToDestinations`). Do not put a retry loop back around the whole run: it re-dumps the
+database and multiplies the records, which is issue #6.
 
 `RestoreEngine` reverses it, and resolves incremental chains back to the anchoring full
 backup (`resolveChain`).
@@ -156,6 +162,20 @@ first error unless `--force`), and `ssl-mode` in the options file is MySQL-only.
 `mysqldump` that fails falls back to the JDBC dump only while it has written nothing: the
 output stream is the compression and encryption pipeline and cannot be rewound.
 
+**A job does one thing at a time.** `BackupManager.claim` puts an `Activity` in `active` for
+every backup and restore, and a second claim throws `BackupException.Busy`. The cancel flag lives
+in the activity, so each run has its own: never share a flag between runs (the old
+`computeIfAbsent` map let a refused run clear the cancel of the running one). The async methods
+claim before submitting, and `submit` releases on every path, including a rejected submission.
+
+**The timeout and cancel are enforced by `RunWatchdog`**, one poller thread for all runs. Past the
+deadline it sets the cancel flag; once cancelled it runs the context's `onCancel` actions (the
+JDBC dump aborts its connection, `ProcessRunner` kills the process tree); after 5 more seconds it
+interrupts the worker, but only inside `enterGuarded`/`exitGuarded` (dump, upload, verify), and
+`exitGuarded` clears that interrupt so it never leaks into a pooled thread's next task. An
+`InterruptedException` is re-asserted only when the run was not cancelled. `disarm()` after
+verification: a run whose copies are stored must not be failed by its deadline.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
@@ -191,6 +211,11 @@ configuration in `DemoBackupSetup`, outside the `Application` class, so a headle
 run it — worth copying for any UI code that configures the library.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
+
+`BackupRunControlTest` covers retries, the per-job lock and the timeout with a `ControlledSource`
+that can be held inside a dump or a restore (`holdDumps`, `awaitDump`, `releaseDumps`) or made to
+block deaf to interrupts until its cancel action runs. It carries `@Timeout(60)`, because a
+regression here shows up as a hang, not a failure.
 
 The MySQL tests that need a real server get it from `MySqlTestServer`: the one named by
 `-Dbackup.test.mysql=host:port` (with `.user` and `.password`, default `root` and empty), else a

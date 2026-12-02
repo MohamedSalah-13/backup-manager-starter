@@ -56,13 +56,21 @@ public class BackupEndpoint {
         return result;
     }
 
-    /** Starts a backup and returns immediately; poll the read operation for the outcome. */
+    /**
+     * Starts a backup and returns immediately; poll the read operation for the outcome.
+     * {@code started} is false, with the reason, when the job is busy or unknown.
+     */
     @WriteOperation
     public Map<String, Object> runJob(@Selector String jobName) {
-        manager.backupAsync(jobName);
+        var run = manager.backupAsync(jobName);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("job", jobName);
-        result.put("started", true);
+        // A refusal is decided before backupAsync returns, so the future has failed already.
+        Throwable refusal = run.isCompletedExceptionally() ? run.handle((r, e) -> e).join() : null;
+        result.put("started", refusal == null);
+        if (refusal != null) {
+            result.put("reason", refusal.getMessage());
+        }
         return result;
     }
 
