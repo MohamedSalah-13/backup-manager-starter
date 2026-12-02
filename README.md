@@ -10,6 +10,7 @@ A pluggable backup and restore library for Java, JavaFX and Spring Boot applicat
 ![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
 ![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
 ![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
+[![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
 
 **English** | [العربية](README.ar.md)
 
@@ -660,15 +661,25 @@ These come from a code review and are tracked as issues.
   which can leave the target partly restored.
 - **JavaFX screens are English only**
   ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
-- **No license file yet**, so the code cannot legally be reused by others
-  ([#9](https://github.com/MohamedSalah-13/backup-manager-starter/issues/9)).
 
 ## Roadmap
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **Robustness:** encryption format v2.
-2. **Release readiness:** license, CI, integration tests, a first published release.
+2. **Release readiness:** CI, integration tests, a first published release.
 3. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
    staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.
 4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). You may use, modify and distribute the
+library, in commercial and closed-source applications too, provided you keep the license and the
+[NOTICE](NOTICE) file with it and mark the files you changed.
+
+The MySQL and MariaDB JDBC drivers are optional dependencies under their own licenses (GPL-2.0
+with the Universal FOSS Exception, and LGPL-2.1). The library does not ship them: the application
+that adds one takes on its license.
+
+Copyright 2026 Mohamed Salah.

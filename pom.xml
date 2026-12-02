@@ -12,6 +12,15 @@
     <name>Backup Manager :: Parent</name>
     <description>Reusable, pluggable backup and restore library for Java / JavaFX / Spring Boot applications</description>
 
+    <!-- Inherited by every module, so each published artifact declares its license. -->
+    <licenses>
+        <license>
+            <name>Apache License, Version 2.0</name>
+            <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+            <distribution>repo</distribution>
+        </license>
+    </licenses>
+
     <modules>
         <module>backup-manager-core</module>
         <module>backup-manager-db-mysql</module>
