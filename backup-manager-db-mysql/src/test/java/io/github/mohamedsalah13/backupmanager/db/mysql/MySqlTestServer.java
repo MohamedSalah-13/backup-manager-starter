@@ -26,8 +26,9 @@ import java.util.function.Supplier;
  * {@code bm_test_...}, and drops it afterwards. {@code backup.test.mariadb} does the same for
  * the MariaDB tests.
  *
- * <p>Otherwise a container is started when Docker is running. With neither, the tests are
- * skipped rather than failed.
+ * <p>Otherwise a container is started when Docker is running Linux containers. With neither,
+ * the tests are skipped rather than failed: that is the case on a GitHub Actions Windows runner,
+ * whose Docker only runs Windows containers.
  */
 final class MySqlTestServer {
 
@@ -57,7 +58,8 @@ final class MySqlTestServer {
         }
         Server server = FOUND.get(key);
         Assumptions.assumeTrue(server != null,
-                "No " + vendor + " server to test against: start Docker, or pass -D" + key + "=host:port");
+                "No " + vendor + " server to test against: start Docker with Linux containers, or pass -D"
+                        + key + "=host:port");
         return server;
     }
 
@@ -72,6 +74,11 @@ final class MySqlTestServer {
             return new Server(host, port, user != null ? user : "root", password != null ? password : "");
         }
         if (!DockerClientFactory.instance().isDockerAvailable()) {
+            return null;
+        }
+        String osType = DockerClientFactory.instance().getInfo().getOsType();
+        if (osType != null && !"linux".equalsIgnoreCase(osType)) {
+            // The MySQL and MariaDB images are Linux images.
             return null;
         }
         // Never stopped by hand: Testcontainers removes it when the JVM exits.

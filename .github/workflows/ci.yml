@@ -1,0 +1,52 @@
+name: CI
+
+# Every pull request, and main after each merge. Pushes to other branches are left to their
+# pull request, so a change is not built twice.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request makes the running build pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: JDK 21 on ${{ matrix.os }}
+    strategy:
+      # One platform failing must not hide what the other one says.
+      fail-fast: false
+      matrix:
+        # Linux runs the MySQL and MariaDB tests in Docker. Windows is where most users run the
+        # library, and has its own file locking and paths; its Docker only runs Windows
+        # containers, so the database tests skip themselves there.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Build and test
+        run: mvn -B -ntp verify
+
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.os }}
+          path: '**/target/surefire-reports/'
+          retention-days: 14

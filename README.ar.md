@@ -11,6 +11,7 @@
 ![MySQL](https://img.shields.io/badge/MySQL_·_MariaDB-backup-4479A1?logo=mysql&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
 ![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
+[![CI](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml)
 ![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 [![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
 
@@ -666,6 +667,15 @@ mvn test -Dbackup.test.mariadb=localhost:3307 -Dbackup.test.mariadb.user=root -D
 مثبتتين؛ `-Dbackup.test.mysqldump=...` و`-Dbackup.test.mysqlclient=...` يحددان مكانهما إن لم
 تكونا على `PATH`.
 
+الـ [CI](.github/workflows/ci.yml) يشغّل `mvn -B verify` بـ JDK 21 على كل pull request وبعد كل دمج
+في `main`، على جهازين:
+
+- **Ubuntu** يشغّل كل شيء، ومنه اختبارات MySQL و MariaDB في Docker.
+- **Windows** يشغّل الاختبارات الخاصة بويندوز، مثل الملف المقفول بقفل ويندوز حقيقي. والـ Docker
+  عليه لا يشغّل إلا حاويات ويندوز، فتتخطى اختبارات قواعد البيانات نفسها هناك.
+
+وعند فشل البناء تُرفق تقارير الاختبارات بالتشغيل لمدة 14 يوماً.
+
 موديولات التخزين السحابي وموديول JavaFX ليس لها اختبارات آلية بعد. وأدوات سطر الأوامر الخاصة
 بـ MariaDB جُرّبت يدوياً على MariaDB 11.4، لا باختبار آلي
 ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
@@ -723,7 +733,7 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 الخطة الكاملة في [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **المتانة:** صيغة تشفير v2.
-2. **جاهزية النشر:** CI، اختبارات تكامل، أول إصدار منشور.
+2. **جاهزية النشر:** اختبارات تكامل، أول إصدار منشور.
 3. **منتج للمستخدم النهائي:** تعويض المواعيد الفائتة، شاشات عربية و RTL، تنبيهات عند الفشل
    والتقادم، اختبار استعادة دوري، أداة استعادة مستقلة، شاشة إعدادات.
 4. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.

@@ -9,6 +9,7 @@ A pluggable backup and restore library for Java, JavaFX and Spring Boot applicat
 ![MySQL](https://img.shields.io/badge/MySQL_·_MariaDB-backup-4479A1?logo=mysql&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
 ![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
+[![CI](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml)
 ![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 [![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
 
@@ -612,6 +613,15 @@ own named `bm_test_...` and drops it afterwards. The two tests of the command-li
 need `mysqldump` and `mysql` installed; `-Dbackup.test.mysqldump=...` and
 `-Dbackup.test.mysqlclient=...` name them when they are not on `PATH`.
 
+[CI](.github/workflows/ci.yml) runs `mvn -B verify` with JDK 21 on every pull request and after
+every merge to `main`, on two machines:
+
+- **Ubuntu** runs everything, the MySQL and MariaDB tests included, in Docker.
+- **Windows** runs the Windows-only tests, such as the file locked by a real Windows lock. Its
+  Docker runs only Windows containers, so the database tests skip themselves there.
+
+When a build fails, its test reports are attached to the run for 14 days.
+
 The cloud storage modules and the JavaFX module have no automated tests yet. MariaDB's own
 command-line tools were checked by hand against MariaDB 11.4, not by an automated test
 ([#12](https://github.com/MohamedSalah-13/backup-manager-starter/issues/12)).
@@ -668,7 +678,7 @@ These come from a code review and are tracked as issues.
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **Robustness:** encryption format v2.
-2. **Release readiness:** CI, integration tests, a first published release.
+2. **Release readiness:** integration tests, a first published release.
 3. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
    staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.
 4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
