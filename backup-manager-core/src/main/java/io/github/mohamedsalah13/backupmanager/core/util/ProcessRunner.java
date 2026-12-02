@@ -77,6 +77,11 @@ public final class ProcessRunner {
         return this;
     }
 
+    /**
+     * The longest the command may run, output included: past it the process, and any process it
+     * started, is killed and the call fails, even while it is still holding its output open.
+     * Default six hours; null for no limit.
+     */
     public ProcessRunner timeout(Duration timeout) {
         this.timeout = timeout;
         return this;
@@ -88,9 +93,10 @@ public final class ProcessRunner {
     }
 
     /**
-     * Polled between reads while piping, so a cancellation can kill a long-running dump.
-     * Takes a supplier rather than a flag so callers can delegate straight to their own
-     * state without keeping a second copy of it in sync.
+     * Watched while the command runs: once it turns true the process, and any process it
+     * started, is killed, whether or not it is writing anything. Takes a supplier rather than a
+     * flag so callers can delegate straight to their own state without keeping a second copy of
+     * it in sync.
      */
     public ProcessRunner cancelWhen(java.util.function.BooleanSupplier flag) {
         this.cancelled = flag;
@@ -141,6 +147,8 @@ public final class ProcessRunner {
 
         Deque<String> stderrTail = new ArrayDeque<>();
         Thread stderrPump = drainStderr(process, stderrTail);
+        AtomicBoolean timedOut = new AtomicBoolean();
+        watch(process, timedOut);
 
         Thread stdinPump = null;
         if (stdinSource != null) {
@@ -164,10 +172,13 @@ public final class ProcessRunner {
                 stdinPump.join();
             }
 
-            boolean finished = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (!finished) {
-                process.destroyForcibly();
+            // The watcher has already killed a process that overran; this only collects it.
+            process.waitFor();
+            if (timedOut.get()) {
                 throw new IOException("Command timed out after " + timeout + ": " + maskedCommand());
+            }
+            if (isCancelled()) {
+                throw new IOException("Cancelled: " + maskedCommand());
             }
 
             stderrPump.join(5_000);
@@ -183,9 +194,62 @@ public final class ProcessRunner {
             return copied;
         } finally {
             if (process.isAlive()) {
-                process.destroyForcibly();
+                kill(process);
             }
         }
+    }
+
+    private boolean isCancelled() {
+        return cancelled != null && cancelled.getAsBoolean();
+    }
+
+    /**
+     * Kills the process as soon as the run is cancelled or the timeout passes. The thread that
+     * reads stdout cannot notice either by itself: a tool blocked on a locked table, or a
+     * {@code --version} probe that hangs, writes nothing and never closes its output, so the
+     * read never returns.
+     */
+    private void watch(Process process, AtomicBoolean timedOut) {
+        long deadline = timeout != null ? System.nanoTime() + saturatedNanos(timeout) : Long.MAX_VALUE;
+        boolean hasDeadline = timeout != null;
+        Thread thread = new Thread(() -> {
+            try {
+                while (!process.waitFor(200, TimeUnit.MILLISECONDS)) {
+                    if (isCancelled()) {
+                        log.debug("Cancelled; killing {}", maskedCommand());
+                        kill(process);
+                        return;
+                    }
+                    if (hasDeadline && System.nanoTime() - deadline >= 0) {
+                        timedOut.set(true);
+                        log.warn("Command ran longer than {}; killing it: {}", timeout, maskedCommand());
+                        kill(process);
+                        return;
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "backup-proc-watch");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static long saturatedNanos(Duration duration) {
+        try {
+            return duration.toNanos();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE / 2;
+        }
+    }
+
+    /**
+     * Kills the process and everything it started. A wrapper script's children otherwise keep
+     * its output pipe open, and reading it would wait for them.
+     */
+    private static void kill(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
     }
 
     private long copyStdout(Process process, OutputStream out) throws IOException {
@@ -195,8 +259,8 @@ public final class ProcessRunner {
         try (InputStream stdout = process.getInputStream()) {
             int read;
             while ((read = stdout.read(buffer)) != -1) {
-                if (cancelled != null && cancelled.getAsBoolean()) {
-                    process.destroyForcibly();
+                if (isCancelled()) {
+                    kill(process);
                     throw new IOException("Cancelled: " + maskedCommand());
                 }
                 out.write(buffer, 0, read);

@@ -20,6 +20,8 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -107,6 +109,37 @@ class MySqlToolFallbackTest {
     }
 
     @Test
+    void aToolThatHangsIsKilledByTheJobTimeoutAndNotReplaced() throws Exception {
+        // Writes nothing and never ends, like mysqldump waiting on a locked table.
+        Path tool = hangingTool(false);
+
+        long started = System.nanoTime();
+        BackupRecord record = backUp(tool, MySqlBackupSource.Strategy.AUTO, Duration.ofSeconds(2));
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+        assertThat(record.getStatus()).isEqualTo(BackupStatus.FAILED);
+        assertThat(record.getErrorMessage()).contains("Timed out after 2s");
+        // A timeout is not a broken tool: no JDBC dump is started in its place.
+        assertThat(record.getAttributes()).doesNotContainKey(MySqlBackupSource.ATTR_NATIVE_TOOL_ERROR);
+        assertThat(millis).isLessThan(8_000);
+    }
+
+    @Test
+    void aToolWhoseVersionProbeHangsCountsAsMissing() throws Exception {
+        // Found in review of PR #30: the probe read the tool's output to the end before its 10 s
+        // timeout applied, so a tool that hung on --version held the backup indefinitely.
+        Path tool = hangingTool(true);
+
+        long started = System.nanoTime();
+        BackupRecord record = backUp(tool, MySqlBackupSource.Strategy.AUTO);
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+        assertThat(record.getStatus()).isEqualTo(BackupStatus.SUCCESS);
+        assertThat(record.getAttributes()).containsEntry("dumpStrategy", "jdbc");
+        assertThat(millis).isLessThan(25_000);
+    }
+
+    @Test
     void aFailingToolIsNotReplacedWhenTheToolWasAskedFor() throws Exception {
         BackupRecord record = backUp(failingTool(false), MySqlBackupSource.Strategy.NATIVE_TOOL);
 
@@ -117,6 +150,10 @@ class MySqlToolFallbackTest {
     // ----------------------------------------------------------------- helpers
 
     private BackupRecord backUp(Path tool, MySqlBackupSource.Strategy strategy) {
+        return backUp(tool, strategy, null);
+    }
+
+    private BackupRecord backUp(Path tool, MySqlBackupSource.Strategy strategy, Duration timeout) {
         MySqlConfig config = server.config(database)
                 .setMysqldumpPath(tool.toString())
                 // No client either, so the restore of a fallback dump goes over JDBC too.
@@ -127,6 +164,7 @@ class MySqlToolFallbackTest {
                         .source(new MySqlBackupSource(config, strategy))
                         .destination(new LocalStorageProvider("disk", temp.resolve("backups")))
                         .maxRetries(0)
+                        .timeout(timeout)
                         .build())
                 .build();
         return manager.backupNow(JOB, BackupType.FULL, ProgressCallback.NOOP);
@@ -165,6 +203,42 @@ class MySqlToolFallbackTest {
                 writesFirst ? "echo '-- MariaDB dump 10.19'" : ": nothing on stdout",
                 "echo 'mysqldump: simulated failure' 1>&2",
                 "exit 2",
+                ""));
+        assertThat(script.toFile().setExecutable(true)).isTrue();
+        return script;
+    }
+
+    /**
+     * A {@code mysqldump} that sleeps with its output pipe open: when dumping, or already when
+     * asked for {@code --version} if {@code onVersion}.
+     */
+    private Path hangingTool(boolean onVersion) throws IOException {
+        Path dir = Files.createDirectories(temp.resolve("hanging"));
+        if (WINDOWS) {
+            String sleep = "powershell -NoProfile -Command Start-Sleep -Seconds 120";
+            Path script = dir.resolve("mysqldump.cmd");
+            Files.writeString(script, String.join("\r\n",
+                    "@echo off",
+                    "if \"%~1\"==\"--version\" goto version",
+                    onVersion ? "exit /b 2" : sleep,
+                    "exit /b 0",
+                    ":version",
+                    onVersion ? sleep : "rem answers at once",
+                    "echo mysqldump  Ver 8.0.31 for Win64 on x86_64 (MySQL Community Server - GPL)",
+                    "exit /b 0",
+                    ""));
+            return script;
+        }
+        Path script = dir.resolve("mysqldump");
+        Files.writeString(script, String.join("\n",
+                "#!/bin/sh",
+                "if [ \"$1\" = \"--version\" ]; then",
+                onVersion ? "  sleep 120" : "  : answers at once",
+                "  echo 'mysqldump  Ver 8.0.31 for Linux on x86_64 (MySQL Community Server - GPL)'",
+                "  exit 0",
+                "fi",
+                onVersion ? "exit 2" : "sleep 120",
+                "echo done",
                 ""));
         assertThat(script.toFile().setExecutable(true)).isTrue();
         return script;

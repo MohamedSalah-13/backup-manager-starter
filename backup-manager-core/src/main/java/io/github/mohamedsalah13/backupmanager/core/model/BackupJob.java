@@ -281,12 +281,21 @@ public final class BackupJob {
             return this;
         }
 
+        /**
+         * The longest a run may take, retries and the waits between them included. A run still
+         * going at the deadline is stopped and recorded as failed. Default six hours; null or
+         * zero for no limit.
+         */
         public Builder timeout(Duration timeout) {
             this.timeout = timeout;
             return this;
         }
 
-        /** Retries apply to the whole run, including the dump. */
+        /**
+         * How many times a failed step is tried again, each on its own: the dump, and each
+         * destination's upload. A destination that refuses the artifact is offered the same
+         * staged file again rather than causing a new dump. Default 2.
+         */
         public Builder maxRetries(int maxRetries) {
             this.maxRetries = Math.max(0, maxRetries);
             return this;

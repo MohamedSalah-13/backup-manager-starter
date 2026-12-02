@@ -21,7 +21,11 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -58,13 +62,19 @@ import java.util.concurrent.atomic.AtomicInteger;
  * manager.start();
  * BackupRecord record = manager.backupNow("main-db");
  * }</pre>
+ *
+ * <p>A job does one thing at a time. While it is backing up or restoring, another backup or
+ * restore of the same job is refused with {@link BackupException.Busy} instead of being run
+ * alongside it: two dumps would write the same artifact, and a restore would overwrite the
+ * data being dumped. Different jobs run side by side as before.
  */
 public class BackupManager implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(BackupManager.class);
 
     private final Map<String, BackupJob> jobs = new ConcurrentHashMap<>();
-    private final Map<String, AtomicBoolean> cancelFlags = new ConcurrentHashMap<>();
+    /** What each busy job is doing. A job is absent while idle. */
+    private final Map<String, Activity> active = new ConcurrentHashMap<>();
     private final BackupCatalog catalog;
     private final ListenerDispatcher listeners;
     private final BackupEngine backupEngine;
@@ -160,14 +170,18 @@ public class BackupManager implements AutoCloseable {
         return backupNow(jobName, null, ProgressCallback.NOOP);
     }
 
+    /**
+     * Runs a job on the calling thread.
+     *
+     * @throws BackupException.Busy if the job is already backing up or restoring
+     */
     public BackupRecord backupNow(String jobName, BackupType type, ProgressCallback progress) {
         BackupJob job = requireJob(jobName);
-        AtomicBoolean cancelFlag = cancelFlags.computeIfAbsent(jobName, k -> new AtomicBoolean());
-        cancelFlag.set(false);
+        Activity activity = claim(jobName, Activity.BACKUP);
         try {
-            return backupEngine.run(job, type, progress, cancelFlag);
+            return backupEngine.run(job, type, progress, activity.cancel());
         } finally {
-            cancelFlags.remove(jobName, cancelFlag);
+            release(jobName, activity);
         }
     }
 
@@ -179,47 +193,114 @@ public class BackupManager implements AutoCloseable {
         return backupAsync(jobName, null, ProgressCallback.NOOP);
     }
 
+    /**
+     * The job is claimed before this returns, so {@link #isRunning} is true at once and a second
+     * call is refused at once, with a future that has already failed with
+     * {@link BackupException.Busy}. Nothing is queued behind a running job.
+     */
     public CompletableFuture<BackupRecord> backupAsync(String jobName, BackupType type,
                                                        ProgressCallback progress) {
-        return CompletableFuture.supplyAsync(() -> backupNow(jobName, type, progress), workers);
+        BackupJob job;
+        Activity activity;
+        try {
+            job = requireJob(jobName);
+            activity = claim(jobName, Activity.BACKUP);
+        } catch (BackupException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return submit(jobName, activity, () -> backupEngine.run(job, type, progress, activity.cancel()));
     }
 
-    /** Runs every enabled job in sequence. */
+    /** Runs every enabled job in sequence, leaving out any that is busy already. */
     public List<BackupRecord> backupAll(ProgressCallback progress) {
         List<BackupRecord> results = new ArrayList<>();
         for (BackupJob job : jobs.values()) {
             if (job.isEnabled()) {
-                results.add(backupNow(job.getName(), null, progress));
+                try {
+                    results.add(backupNow(job.getName(), null, progress));
+                } catch (BackupException.Busy e) {
+                    log.warn("{}; leaving it out of this pass", e.getMessage());
+                }
             }
         }
         return results;
     }
 
     /**
-     * Asks a running job to stop. The engine checks the flag between units of work, so
-     * this is cooperative rather than immediate; a partially written artifact is discarded.
+     * Asks whatever the job is doing, a backup or a restore, to stop.
+     *
+     * <p>A backup stops within moments: the source is told to give up what it is blocked on,
+     * and the partly written artifact is discarded. A restore stops between the backups of a
+     * chain, which can leave the target partly restored.
+     *
+     * @return false when the job is not running
      */
     public boolean cancel(String jobName) {
-        AtomicBoolean flag = cancelFlags.get(jobName);
-        if (flag == null) {
+        Activity activity = active.get(jobName);
+        if (activity == null) {
             return false;
         }
-        flag.set(true);
-        log.info("Cancellation requested for job '{}'", jobName);
+        activity.cancel().set(true);
+        log.info("Cancellation requested for the {} of job '{}'", activity.kind(), jobName);
         return true;
     }
 
+    /** True while the job is backing up or restoring, including while it waits for a worker. */
     public boolean isRunning(String jobName) {
-        return cancelFlags.containsKey(jobName);
+        return active.containsKey(jobName);
     }
 
     private void runScheduled(BackupJob job) {
         log.info("Scheduled trigger for job '{}'", job.getName());
         try {
             backupNow(job.getName(), job.getDefaultType(), ProgressCallback.NOOP);
+        } catch (BackupException.Busy e) {
+            log.warn("{}; skipping this scheduled run", e.getMessage());
         } catch (RuntimeException e) {
             log.error("Scheduled backup of '{}' failed: {}", job.getName(), e.toString(), e);
         }
+    }
+
+    /** Marks the job busy, or refuses if it already is. */
+    private Activity claim(String jobName, String kind) {
+        Activity mine = new Activity(kind, Instant.now(), new AtomicBoolean());
+        Activity current = active.putIfAbsent(jobName, mine);
+        if (current != null) {
+            String since = LocalTime.ofInstant(current.since(), ZoneId.systemDefault())
+                    .truncatedTo(ChronoUnit.SECONDS).toString();
+            throw new BackupException.Busy(jobName, "Job '" + jobName + "' is busy: a "
+                    + current.kind() + " started at " + since + " is still running, so this "
+                    + kind + " was not started");
+        }
+        return mine;
+    }
+
+    private void release(String jobName, Activity activity) {
+        active.remove(jobName, activity);
+    }
+
+    /** Runs claimed work on the pool, releasing the claim however it ends. */
+    private <T> CompletableFuture<T> submit(String jobName, Activity activity,
+                                            java.util.function.Supplier<T> work) {
+        try {
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return work.get();
+                } finally {
+                    release(jobName, activity);
+                }
+            }, workers);
+        } catch (RuntimeException e) {
+            // The pool refused the work (it is shut down); the job must not stay claimed.
+            release(jobName, activity);
+            throw e;
+        }
+    }
+
+    /** One job's current backup or restore, and the flag that cancels it. */
+    private record Activity(String kind, Instant since, AtomicBoolean cancel) {
+        static final String BACKUP = "backup";
+        static final String RESTORE = "restore";
     }
 
     // ------------------------------------------------------------ restores
@@ -229,13 +310,26 @@ public class BackupManager implements AutoCloseable {
         restore(recordId, new RestoreEngine.RestoreOptions(), ProgressCallback.NOOP);
     }
 
+    /**
+     * Restores a specific backup on the calling thread.
+     *
+     * @throws BackupException.Busy if the job is already backing up or restoring
+     */
     public void restore(String recordId, RestoreEngine.RestoreOptions options,
                         ProgressCallback progress) {
-        BackupRecord record = catalog.findById(recordId).orElseThrow(() ->
-                new BackupException("No backup with id " + recordId + " is in the catalog"));
+        BackupRecord record = findRecord(recordId);
         BackupJob job = requireJob(record.getJobName());
-        AtomicBoolean cancelFlag = new AtomicBoolean();
-        restoreEngine.restore(job, record, options, progress, cancelFlag);
+        Activity activity = claim(job.getName(), Activity.RESTORE);
+        try {
+            restoreEngine.restore(job, record, options, progress, activity.cancel());
+        } finally {
+            release(job.getName(), activity);
+        }
+    }
+
+    private BackupRecord findRecord(String recordId) {
+        return catalog.findById(recordId).orElseThrow(() ->
+                new BackupException("No backup with id " + recordId + " is in the catalog"));
     }
 
     /** Restores the most recent successful backup of a job. */
@@ -245,10 +339,24 @@ public class BackupManager implements AutoCloseable {
         restore(record.getId(), new RestoreEngine.RestoreOptions(), progress);
     }
 
+    /** As {@link #backupAsync}: the job is claimed before this returns, or the future fails at once. */
     public CompletableFuture<Void> restoreAsync(String recordId,
                                                 RestoreEngine.RestoreOptions options,
                                                 ProgressCallback progress) {
-        return CompletableFuture.runAsync(() -> restore(recordId, options, progress), workers);
+        BackupRecord record;
+        BackupJob job;
+        Activity activity;
+        try {
+            record = findRecord(recordId);
+            job = requireJob(record.getJobName());
+            activity = claim(job.getName(), Activity.RESTORE);
+        } catch (BackupException e) {
+            return CompletableFuture.failedFuture(e);
+        }
+        return submit(job.getName(), activity, () -> {
+            restoreEngine.restore(job, record, options, progress, activity.cancel());
+            return null;
+        });
     }
 
     /**

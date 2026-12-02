@@ -75,6 +75,14 @@ No release has been tagged yet. Recent changes on `main`:
 - Coordinates moved to the `io.github.mohamedsalah13` namespace.
 
 **Fixed**
+- A destination that is down no longer makes the job dump the database again. It is offered the
+  same staged file again, alone, and the run leaves one record. Before, each retry was a whole new
+  run: three dumps, three copies on the healthy destinations and three `PARTIAL` records.
+- A job runs one thing at a time. A second backup or a restore of a busy job is refused with
+  `BackupException.Busy` instead of running alongside it, and `cancel` reaches the run it was
+  meant for.
+- The job `timeout` is enforced. A run still going at the deadline is stopped and recorded as
+  failed, including a dump blocked on a locked table or a `mysqldump` that has stopped writing.
 - Restoring through the `mysql` client always failed with MySQL's own tools: the command line
   carried an option only MariaDB's client knows. Backing up through `mysqldump` always failed
   with MariaDB's tools, for the mirror-image reason, and with MySQL 8's tools against a MariaDB
@@ -318,7 +326,8 @@ With `spring-boot-actuator` on the classpath:
   the last successful backup is older than `backup.actuator.stale-after` (two days by default)
 - `GET /actuator/backup` → status of every job
 - `GET /actuator/backup/{job}` → history of one job
-- `POST /actuator/backup/{job}` → run a backup now
+- `POST /actuator/backup/{job}` → run a backup now; the answer has `started: false` and the
+  reason when the job is busy
 
 > The endpoint triggers backups, so expose it only on a protected management port.
 > Restore is deliberately not available over HTTP.
@@ -396,6 +405,39 @@ file, so raising the default later does not break old backups.
 The file is written locally first and then uploaded:
 - The checksum is known before anything is published
 - A second destination costs one more copy, not one more dump of the database
+- A destination that refuses the file is offered it again, without touching the database
+
+### Retries: each step on its own
+
+`maxRetries` (default 2) and `retryDelay` (default 30 s) apply to each step separately. A failed
+dump is taken again from the start. A destination that refuses the artifact is tried again,
+alone, from the same staged file, after the healthy destinations are done. A run ends with one
+record, whatever it took; `dumpAttempts` on the record says how many tries the dump needed. A
+configuration error is not retried.
+
+### One run at a time per job
+
+While a job is backing up or restoring, another backup or restore of it is refused with
+`BackupException.Busy`, and nothing is queued. Two dumps of one job would write the same file,
+and a restore would overwrite the data being dumped. `backupAsync` claims the job before it
+returns, so `isRunning` is true at once and a second click fails at once. A scheduled run that
+finds the job busy is skipped, and `backupAll` leaves out the busy job. Different jobs still run
+side by side.
+
+### The timeout stops a run that hangs
+
+`timeout` (default 6 hours) bounds the whole run, retries and waits included. At the deadline
+the run is cancelled and recorded as `FAILED` with "Timed out after …". Cancelling with
+`cancel(job)` takes the same path and records `CANCELLED`:
+
+1. The cancel flag is set; sources check it between units of work.
+2. The source's cancel actions run at once, from another thread: the JDBC dump aborts its
+   connection, and `mysqldump` is killed with every process it started. A read waiting on a locked
+   table never returns by itself, and Java cannot interrupt a socket read.
+3. A source still running 5 seconds later has its thread interrupted.
+
+Once every copy is stored and verified the timeout stops applying, so a run whose copies are safe
+is never failed in its last moments.
 
 ### Destinations do not take each other down
 
@@ -508,7 +550,16 @@ Then `.destination(new SftpStorageProvider(...))`. The engine needs no change.
 
 To add a source (PostgreSQL, MongoDB) implement `BackupSource`. The interface is deliberately
 symmetric: `dump` writes the payload and `restore` reads it back. Compression, encryption,
-checksums, fan-out and retention are the engine's job.
+checksums, fan-out and retention are the engine's job. If the dump can block on something
+outside your loop (a socket, a process), register what frees it, so a cancel or a timeout reaches
+it:
+
+```java
+try (Connection connection = open();
+     BackupContext.CancelRegistration onCancel = ctx.onCancel(() -> abort(connection))) {
+    ...
+}
+```
 
 To add a compressor: implement `Compressor` and register it with `Compressors.register(...)` at
 application start. The id stored in the record is what a restore uses, so old backups stay
@@ -516,13 +567,19 @@ readable.
 
 ## Tests
 
-186 tests, including:
+208 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - 18 cron tests covering wrapping ranges, `L`, daylight-saving transitions, day and month names
 - Real backup and restore of actual SQLite and H2 databases with real rows
 - A consistent SQLite snapshot while an uncommitted transaction is open
 - SQL splitting with `DELIMITER` and semicolons inside strings and comments
 - One destination failing, every destination failing, incremental chains, corruption detection
+- A destination that recovers on its third try, and one that stays down: one dump and one record
+  either way
+- A second backup, a restore during a backup and a backup during a restore of the same job, all
+  refused; a cancel that reaches the right run
+- A run past its timeout: a stalled source, a source deaf to interrupts, a dump waiting on a table
+  locked by another MySQL or MariaDB connection, and a `mysqldump` that hangs
 - Retention with incremental chains: the base of a kept backup survives, and a finished chain is
   pruned as a whole
 - File backups with a file locked by a real Windows lock, a file that shrinks, grows or fails
@@ -539,7 +596,7 @@ readable.
 mvn test
 ```
 
-Nineteen of them need a real server: eleven MySQL, eight MariaDB. They start `mysql:8.4` and
+Twenty-three of them need a real server: fourteen MySQL, nine MariaDB. They start `mysql:8.4` and
 `mariadb:11.4` in Docker when Docker is running, which takes a few minutes, or use servers you
 already have, and are skipped when there is neither:
 
@@ -599,11 +656,8 @@ Sonatype, or use a domain you own instead. None of this is needed for internal u
 
 These come from a code review and are tracked as issues.
 
-- **Retries** repeat the whole run, including the dump, rather than only the failed upload
-  ([#6](https://github.com/MohamedSalah-13/backup-manager-starter/issues/6)).
-- **The same job can run twice at once**, and the job `timeout` setting is not enforced
-  ([#7](https://github.com/MohamedSalah-13/backup-manager-starter/issues/7),
-  [#8](https://github.com/MohamedSalah-13/backup-manager-starter/issues/8)).
+- **Restores have no timeout.** `cancel(job)` stops one between the backups of a chain only,
+  which can leave the target partly restored.
 - **JavaFX screens are English only**
   ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
 - **No license file yet**, so the code cannot legally be reused by others
@@ -613,8 +667,7 @@ These come from a code review and are tracked as issues.
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **Robustness:** per-destination upload retries, a per-job lock, an enforced timeout,
-   encryption format v2.
+1. **Robustness:** encryption format v2.
 2. **Release readiness:** license, CI, integration tests, a first published release.
 3. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
    staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.

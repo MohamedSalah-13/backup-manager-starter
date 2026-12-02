@@ -50,7 +50,10 @@ class MySqlJdbcDumper {
     }
 
     void dump(BackupContext ctx, PrintWriter out) throws SQLException, InterruptedException {
-        try (Connection connection = config.openConnection()) {
+        try (Connection connection = config.openConnection();
+             // A read waiting on a locked table or a dead network never returns by itself, and
+             // Java cannot interrupt a socket read. Aborting the connection fails it at once.
+             BackupContext.CancelRegistration onCancel = ctx.onCancel(() -> abort(connection))) {
             // The connection may be the application's own, borrowed from its pool, so what the
             // snapshot changes on it is put back even when the dump fails.
             boolean autoCommit = connection.getAutoCommit();
@@ -79,9 +82,21 @@ class MySqlJdbcDumper {
         }
     }
 
+    private static void abort(Connection connection) {
+        try {
+            connection.abort(Runnable::run);
+        } catch (SQLException | RuntimeException e) {
+            log.debug("Could not abort the dump's connection: {}", e.toString());
+        }
+    }
+
     /** Ends the read-only transaction and returns the connection to the state it came in. */
     private void endSnapshot(Connection connection, boolean autoCommit, int isolation) {
         try {
+            if (connection.isClosed()) {
+                // Aborted because the run was stopped; there is nothing left to reset.
+                return;
+            }
             connection.rollback();
             connection.setTransactionIsolation(isolation);
             connection.setAutoCommit(autoCommit);

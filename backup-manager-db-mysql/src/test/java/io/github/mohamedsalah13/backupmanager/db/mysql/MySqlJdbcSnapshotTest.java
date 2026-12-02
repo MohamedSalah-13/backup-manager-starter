@@ -26,6 +26,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -183,6 +185,30 @@ class MySqlJdbcSnapshotTest {
     }
 
     @Test
+    void aDumpWaitingOnALockedTableIsStoppedByTheJobTimeout() throws Exception {
+        try (Connection application = server.connect(database);
+             Statement statement = application.createStatement()) {
+            seedInvoices(application, 3);
+            // What a long ALTER TABLE or an application holding LOCK TABLES does to a dump:
+            // it waits, and on its own it would wait for a year (lock_wait_timeout).
+            statement.execute("LOCK TABLES invoices WRITE");
+
+            long started = System.nanoTime();
+            BackupRecord record = backUpWithin(Duration.ofSeconds(2));
+            long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+            assertThat(record.getStatus()).isEqualTo(BackupStatus.FAILED);
+            assertThat(record.getErrorMessage()).contains("Timed out after 2s");
+            // Freed by aborting its connection: a thread interrupt cannot reach a socket read.
+            assertThat(millis).isLessThan(6_000);
+
+            statement.execute("UNLOCK TABLES");
+        }
+        // The lock is gone, and so is the stuck dump: the job runs again.
+        assertThat(backUp(ProgressCallback.NOOP).getStatus()).isEqualTo(BackupStatus.SUCCESS);
+    }
+
+    @Test
     void tablesTheSnapshotCannotCoverAreNamedOnTheRecord() throws Exception {
         try (Connection connection = server.connect(database);
              Statement statement = connection.createStatement()) {
@@ -255,6 +281,24 @@ class MySqlJdbcSnapshotTest {
         BackupRecord record = manager.backupNow(JOB, BackupType.FULL, progress);
         assertThat(record.getStatus()).isEqualTo(BackupStatus.SUCCESS);
         return record;
+    }
+
+    /** One JDBC backup under a job timeout, whatever its outcome. */
+    BackupRecord backUpWithin(Duration timeout) {
+        BackupManager timed = BackupManager.builder()
+                .storageRoot(temp.resolve("mgr-timed"))
+                .job(BackupJob.builder(JOB)
+                        .source(new MySqlBackupSource(server.config(database), MySqlBackupSource.Strategy.JDBC))
+                        .destination(new LocalStorageProvider("disk", temp.resolve("backups-timed")))
+                        .timeout(timeout)
+                        .maxRetries(0)
+                        .build())
+                .build();
+        try {
+            return timed.backupNow(JOB, BackupType.FULL, ProgressCallback.NOOP);
+        } finally {
+            timed.close();
+        }
     }
 
     void restoreInto(String target, BackupRecord record) {
