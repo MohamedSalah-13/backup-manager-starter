@@ -6,6 +6,30 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Catching up a missed run.** `Schedule.catchUpIfMissed(true)` makes up a run missed while the
+  application was closed. When the scheduler starts and the job's last successful backup is older
+  than the last time the schedule was due, or there is none, the job runs a minute after start
+  instead of waiting for the next due time; `catchUpIfMissed(Duration)` sets another delay. In
+  `application.yml` these are `schedule.catch-up-if-missed` and `schedule.catch-up-delay`, and
+  `ScheduleEditorPane` has a check box for it
+  ([#16](https://github.com/MohamedSalah-13/backup-manager-starter/issues/16)).
+- **A backup at shutdown.** `BackupJob.Builder.backupOnShutdown(maxWait)` asks for a backup as the
+  application closes, and `BackupManager.backupOnShutdown()` takes it, waiting at most `maxWait`
+  for each job; `backupOnShutdown(job, maxWait)` does the same for one job. A backup still going
+  then is stopped and recorded as failed, and a job already backing up is waited for instead of
+  being backed up twice. The Spring Boot starter takes these backups as the context closes; in
+  `application.yml` they are `backup-on-shutdown` and `shutdown-max-wait`
+  ([#16](https://github.com/MohamedSalah-13/backup-manager-starter/issues/16)).
+- The scheduler books runs against the clock given to `BackupManager.Builder.clock`, and
+  `BackupEngine.run` accepts a time limit for one run.
+
+### Fixed
+
+- `Schedule.every(interval, initialDelay)` ignored the initial delay, so the first run came one
+  interval after start. It now comes after the initial delay.
+
 ## [0.3.0] - 2026-12-03
 
 **Upgrading:** the file format has not changed; 0.3.0 reads backups written by 0.2.0. But a

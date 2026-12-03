@@ -160,6 +160,19 @@ public class BackupProperties {
          */
         private int fullEvery;
 
+        /**
+         * Backs the job up when the application shuts down, as the context closes and before
+         * the backup manager stops. Shutdown waits for it at most {@code shutdown-max-wait}.
+         */
+        private boolean backupOnShutdown;
+
+        /**
+         * The longest shutdown waits for the job's backup. A backup still going then is stopped
+         * and recorded as failed. Keep it inside whatever stops the process from outside, such
+         * as Kubernetes' termination grace period (30 seconds by default).
+         */
+        private Duration shutdownMaxWait = Duration.ofMinutes(1);
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -286,6 +299,22 @@ public class BackupProperties {
 
         public void setFullEvery(int fullEvery) {
             this.fullEvery = fullEvery;
+        }
+
+        public boolean isBackupOnShutdown() {
+            return backupOnShutdown;
+        }
+
+        public void setBackupOnShutdown(boolean backupOnShutdown) {
+            this.backupOnShutdown = backupOnShutdown;
+        }
+
+        public Duration getShutdownMaxWait() {
+            return shutdownMaxWait;
+        }
+
+        public void setShutdownMaxWait(Duration shutdownMaxWait) {
+            this.shutdownMaxWait = shutdownMaxWait;
         }
     }
 
@@ -701,6 +730,16 @@ public class BackupProperties {
         /** Time zone for the cron expression; defaults to the system zone. */
         private String zone;
 
+        /**
+         * Runs the job soon after startup when a scheduled run was missed while the
+         * application was down: when its last successful backup is older than the last time
+         * the schedule was due, or it has none.
+         */
+        private boolean catchUpIfMissed;
+
+        /** How long after startup a missed run is made up. Defaults to one minute. */
+        private Duration catchUpDelay;
+
         public String getCron() {
             return cron;
         }
@@ -723,6 +762,22 @@ public class BackupProperties {
 
         public void setZone(String zone) {
             this.zone = zone;
+        }
+
+        public boolean isCatchUpIfMissed() {
+            return catchUpIfMissed;
+        }
+
+        public void setCatchUpIfMissed(boolean catchUpIfMissed) {
+            this.catchUpIfMissed = catchUpIfMissed;
+        }
+
+        public Duration getCatchUpDelay() {
+            return catchUpDelay;
+        }
+
+        public void setCatchUpDelay(Duration catchUpDelay) {
+            this.catchUpDelay = catchUpDelay;
         }
     }
 

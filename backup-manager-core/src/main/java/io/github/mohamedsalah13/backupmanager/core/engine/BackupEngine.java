@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -85,6 +86,19 @@ public class BackupEngine {
      */
     public BackupRecord run(BackupJob job, BackupType type,
                             ProgressCallback progress, AtomicBoolean cancelFlag) {
+        return run(job, type, progress, cancelFlag, null);
+    }
+
+    /**
+     * As {@link #run(BackupJob, BackupType, ProgressCallback, AtomicBoolean)}, with a time limit
+     * of this run's own, such as the time an application gives a backup as it closes. When it
+     * is shorter than the job's timeout it applies instead, and a run still going at it is
+     * stopped and fails as one that overruns the timeout does.
+     *
+     * @param runLimit null or zero for the job's timeout alone
+     */
+    public BackupRecord run(BackupJob job, BackupType type, ProgressCallback progress,
+                            AtomicBoolean cancelFlag, Duration runLimit) {
 
         BackupType requested = type != null ? type : job.getDefaultType();
         AtomicBoolean cancelled = cancelFlag != null ? cancelFlag : new AtomicBoolean(false);
@@ -96,7 +110,7 @@ public class BackupEngine {
         record.setStatus(BackupStatus.RUNNING);
 
         try (RunWatchdog watchdog = RunWatchdog.start(
-                job.getName(), job.getTimeout(), cancelled, Thread.currentThread())) {
+                job.getName(), job.getTimeout(), runLimit, cancelled, Thread.currentThread())) {
             return execute(job, record, requested, combined, cancelled, watchdog);
         }
     }

@@ -41,6 +41,8 @@ final class RunWatchdog implements AutoCloseable {
 
     private final String jobName;
     private final Duration timeout;
+    /** True when the limit is one the caller set for this run, not the job's timeout. */
+    private final boolean ownLimit;
     private final AtomicBoolean cancelled;
     private final Thread worker;
     private final long deadline;
@@ -54,9 +56,11 @@ final class RunWatchdog implements AutoCloseable {
     private volatile BackupContext context;
     private volatile ScheduledFuture<?> poller;
 
-    private RunWatchdog(String jobName, Duration timeout, AtomicBoolean cancelled, Thread worker) {
+    private RunWatchdog(String jobName, Duration timeout, boolean ownLimit, AtomicBoolean cancelled,
+                        Thread worker) {
         this.jobName = jobName;
-        this.timeout = timeout != null && !timeout.isNegative() && !timeout.isZero() ? timeout : null;
+        this.timeout = isLimit(timeout) ? timeout : null;
+        this.ownLimit = ownLimit;
         this.cancelled = cancelled;
         this.worker = worker;
         this.deadline = this.timeout != null ? System.nanoTime() + saturatedNanos(this.timeout) : 0L;
@@ -64,7 +68,19 @@ final class RunWatchdog implements AutoCloseable {
 
     /** Starts watching a run that executes on {@code worker}. A null or zero timeout means none. */
     static RunWatchdog start(String jobName, Duration timeout, AtomicBoolean cancelled, Thread worker) {
-        RunWatchdog watchdog = new RunWatchdog(jobName, timeout, cancelled, worker);
+        return start(jobName, timeout, null, cancelled, worker);
+    }
+
+    /**
+     * As {@link #start(String, Duration, AtomicBoolean, Thread)}, with a limit of the run's own
+     * on top of the job's timeout. The shorter one applies; null or zero means none.
+     */
+    static RunWatchdog start(String jobName, Duration jobTimeout, Duration runLimit,
+                             AtomicBoolean cancelled, Thread worker) {
+        boolean ownLimit = isLimit(runLimit)
+                && (!isLimit(jobTimeout) || runLimit.compareTo(jobTimeout) < 0);
+        RunWatchdog watchdog = new RunWatchdog(
+                jobName, ownLimit ? runLimit : jobTimeout, ownLimit, cancelled, worker);
         watchdog.poller = TIMER.scheduleWithFixedDelay(
                 watchdog::poll, POLL_MILLIS, POLL_MILLIS, TimeUnit.MILLISECONDS);
         return watchdog;
@@ -76,7 +92,13 @@ final class RunWatchdog implements AutoCloseable {
             if (timeout != null && !timedOut && now - deadline >= 0) {
                 timedOut = true;
                 cancelled.set(true);
-                log.warn("Job '{}' has run longer than its timeout of {}; stopping it", jobName, describe(timeout));
+                if (ownLimit) {
+                    log.warn("Job '{}' has run longer than the {} it was given; stopping it",
+                            jobName, describe(timeout));
+                } else {
+                    log.warn("Job '{}' has run longer than its timeout of {}; stopping it",
+                            jobName, describe(timeout));
+                }
             }
             if (!cancelled.get()) {
                 return;
@@ -145,7 +167,12 @@ final class RunWatchdog implements AutoCloseable {
     }
 
     String timeoutMessage() {
-        return "Timed out after " + describe(timeout) + ": the run took longer than the job's timeout";
+        return "Timed out after " + describe(timeout) + ": the run took longer than "
+                + (ownLimit ? "the time it was given" : "the job's timeout");
+    }
+
+    private static boolean isLimit(Duration duration) {
+        return duration != null && !duration.isNegative() && !duration.isZero();
     }
 
     /**

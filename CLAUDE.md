@@ -215,6 +215,24 @@ at the deadline or on cancel. A timed `waitFor` alone is not enough, because std
 the end first, and a tool that hangs while holding its output open (a `--version` probe, a dump
 waiting on a lock) never reaches it.
 
+**A missed run is caught up from the catalog, and only when a job is first booked.**
+`BackupScheduler.scheduleNext(entry, first)` checks `Schedule.catchUpIfMissed` at `start()` and
+when a job is scheduled while running, never after a run. "Missed" is
+`schedule.nextRun(lastSuccess.startedAt) <= now`, with the last success read through the lookup
+`BackupManager` passes (`catalog.findLatestSuccessful`), never the scheduler's in-memory
+`lastRun`, which a restart empties. No success at all counts as missed. The earlier of the
+catch-up and the regular next run is booked, so a catch-up never adds a second run, and a lookup
+that throws books the regular run. The first run of a fixed interval waits `firstDelay()`.
+
+**`backupOnShutdown` is bounded by the watchdog, not by a timer around the call.** The wait goes
+into `BackupEngine.run(..., runLimit)` and `RunWatchdog` applies the shorter of it and the job's
+timeout, so a shutdown backup is stopped the way an overrunning one is and its message says which
+limit it hit. A job that is busy is not backed up again: the call waits on the running
+`Activity`'s `done` future, completed in `release`, and never cancels a run that is not its own.
+The Spring starter calls `backupOnShutdown()` on `ContextClosedEvent`, but only for its own
+context: a child context, such as Actuator's on a management port, publishes its closing to the
+parent too.
+
 **`backupNow` returns a failed run instead of throwing**, as a record with status `FAILED` or
 `CANCELLED`. A caller that only looks at whether the call returned reports every failure as a
 success; `FxBackupService` did. It reads the record's status, and each of its operations is an
@@ -272,6 +290,9 @@ call (`failNext`); they follow the services' documentation, so a change on Dropb
 Google's side does not show up here.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
+
+`BackupSchedulerTest` books runs against a fixed `Clock` and reads them back with `nextRunOf`,
+so a booking is checked exactly without waiting for it to fire.
 
 `BackupRunControlTest` covers retries, the per-job lock and the timeout with a `ControlledSource`
 that can be held inside a dump or a restore (`holdDumps`, `awaitDump`, `releaseDumps`) or made to

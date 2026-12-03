@@ -55,7 +55,7 @@ public class BackupJobFactory {
                 .source(createSource(jobName, props.getSource()))
                 .compressor(createCompressor(props.getCompression()))
                 .encryptor(createEncryptor(props.getEncryption()))
-                .schedule(createSchedule(props.getSchedule()))
+                .schedule(createSchedule(jobName, props.getSchedule()))
                 .retention(createRetention(props.getRetention()))
                 .defaultType(parseType(props.getType()))
                 .fullEvery(props.getFullEvery())
@@ -66,6 +66,9 @@ public class BackupJobFactory {
                 .maxRetries(props.getMaxRetries())
                 .retryDelay(props.getRetryDelay());
 
+        if (props.isBackupOnShutdown()) {
+            builder.backupOnShutdown(props.getShutdownMaxWait());
+        }
         if (props.getPathPrefix() != null) {
             builder.pathPrefix(props.getPathPrefix());
         }
@@ -184,18 +187,29 @@ public class BackupJobFactory {
         return AesGcmEncryptor.withPassword(props.getPassword());
     }
 
-    private Schedule createSchedule(BackupProperties.ScheduleProperties props) {
+    private Schedule createSchedule(String jobName, BackupProperties.ScheduleProperties props) {
         if (props == null) {
             return Schedule.manual();
         }
+        Schedule schedule;
         if (props.getCron() != null && !props.getCron().isBlank()) {
             ZoneId zone = props.getZone() != null ? ZoneId.of(props.getZone()) : ZoneId.systemDefault();
-            return Schedule.cron(props.getCron(), zone);
+            schedule = Schedule.cron(props.getCron(), zone);
+        } else if (props.getFixedRate() != null && !props.getFixedRate().isZero()) {
+            schedule = Schedule.every(props.getFixedRate());
+        } else {
+            schedule = Schedule.manual();
         }
-        if (props.getFixedRate() != null && !props.getFixedRate().isZero()) {
-            return Schedule.every(props.getFixedRate());
+        if (!props.isCatchUpIfMissed()) {
+            return schedule;
         }
-        return Schedule.manual();
+        if (!schedule.isAutomatic()) {
+            throw new BackupException.Configuration("Job '" + jobName + "' sets schedule.catch-up-if-missed"
+                    + " but has no cron or fixed-rate, so it never runs on its own and has no run to miss");
+        }
+        return props.getCatchUpDelay() != null
+                ? schedule.catchUpIfMissed(props.getCatchUpDelay())
+                : schedule.catchUpIfMissed(true);
     }
 
     private RetentionPolicy createRetention(BackupProperties.RetentionProperties props) {

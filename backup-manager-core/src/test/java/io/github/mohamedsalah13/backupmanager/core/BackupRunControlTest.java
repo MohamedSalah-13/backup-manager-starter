@@ -12,6 +12,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,8 +26,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -39,7 +44,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * How a run is retried, kept to one at a time per job, and stopped when it overruns:
- * issues #6, #7 and #8.
+ * issues #6, #7 and #8. Also the backup at shutdown, which is bounded the same way, and the
+ * catch-up of a missed run, which reads the catalog: #16.
  */
 @Timeout(60)
 class BackupRunControlTest {
@@ -379,7 +385,146 @@ class BackupRunControlTest {
         assertThat(Thread.currentThread().isInterrupted()).isFalse();
     }
 
+    // ------------------------------------------------- #16 backup at shutdown
+
+    @Test
+    void aBackupAtShutdownThatFinishesInTimeIsKept() {
+        start(job().destination(disk()));
+
+        Optional<BackupRecord> record = manager.backupOnShutdown(JOB, Duration.ofSeconds(30));
+
+        assertThat(record).get().extracting(BackupRecord::getStatus).isEqualTo(BackupStatus.SUCCESS);
+        assertThat(manager.history(JOB)).hasSize(1);
+    }
+
+    @Test
+    void aBackupAtShutdownStillGoingWhenItsWaitIsUpIsStoppedAndFails() {
+        start(job().destination(disk()).maxRetries(0));
+        source.holdDumps();
+
+        long started = System.nanoTime();
+        BackupRecord record = manager.backupOnShutdown(JOB, Duration.ofSeconds(1)).orElseThrow();
+        long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
+
+        assertThat(record.getStatus()).isEqualTo(BackupStatus.FAILED);
+        assertThat(record.getErrorMessage())
+                .contains("Timed out after 1s: the run took longer than the time it was given");
+        assertThat(seconds).isLessThan(15);
+        assertThat(manager.isRunning(JOB)).isFalse();
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    }
+
+    @Test
+    void theJobsOwnTimeoutStillAppliesWhenItIsShorter() {
+        start(job().destination(disk()).timeout(Duration.ofSeconds(1)).maxRetries(0));
+        source.holdDumps();
+
+        BackupRecord record = manager.backupOnShutdown(JOB, Duration.ofMinutes(5)).orElseThrow();
+
+        assertThat(record.getStatus()).isEqualTo(BackupStatus.FAILED);
+        assertThat(record.getErrorMessage()).contains("Timed out after 1s: the run took longer than the job's timeout");
+    }
+
+    @Test
+    void aJobAlreadyBackingUpIsWaitedForInsteadOfBackedUpTwice() throws Exception {
+        start(job().destination(disk()));
+        source.holdDumps();
+        CompletableFuture<BackupRecord> running = manager.backupAsync(JOB);
+        source.awaitDump();
+
+        CompletableFuture<Optional<BackupRecord>> atShutdown = CompletableFuture.supplyAsync(
+                () -> manager.backupOnShutdown(JOB, Duration.ofSeconds(30)));
+        sleep(300);
+        assertThat(atShutdown).as("waits for the running backup").isNotDone();
+        source.releaseDumps();
+
+        assertThat(atShutdown.get(10, TimeUnit.SECONDS)).isEmpty();
+        assertThat(running.get(10, TimeUnit.SECONDS).getStatus()).isEqualTo(BackupStatus.SUCCESS);
+        assertThat(source.dumps).hasValue(1);
+        assertThat(manager.history(JOB)).hasSize(1);
+    }
+
+    @Test
+    void aRunThatOutlastsTheWaitIsLeftToFinish() throws Exception {
+        start(job().destination(disk()));
+        source.holdDumps();
+        CompletableFuture<BackupRecord> running = manager.backupAsync(JOB);
+        source.awaitDump();
+
+        long started = System.nanoTime();
+        assertThat(manager.backupOnShutdown(JOB, Duration.ofMillis(300))).isEmpty();
+        long millis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+
+        assertThat(millis).isBetween(250L, 5_000L);
+        assertThat(manager.isRunning(JOB)).isTrue();
+        source.releaseDumps();
+        assertThat(running.get(10, TimeUnit.SECONDS).getStatus()).isEqualTo(BackupStatus.SUCCESS);
+    }
+
+    @Test
+    void closingBacksUpOnlyTheJobsThatAskForIt() {
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("mgr"))
+                .job(job().destination(disk()).backupOnShutdown(Duration.ofSeconds(30)).build())
+                .job(BackupJob.builder("reports").source(source).destination(disk()).build())
+                .build();
+
+        List<BackupRecord> records = manager.backupOnShutdown();
+
+        assertThat(records).extracting(BackupRecord::getJobName).containsExactly(JOB);
+        assertThat(records).extracting(BackupRecord::getStatus).containsExactly(BackupStatus.SUCCESS);
+        assertThat(manager.history("reports")).isEmpty();
+    }
+
+    @Test
+    void theWaitAtShutdownMustBePositive() {
+        start(job().destination(disk()));
+
+        assertThatThrownBy(() -> manager.backupOnShutdown(JOB, Duration.ZERO))
+                .isInstanceOf(BackupException.Configuration.class);
+        assertThatThrownBy(() -> job().backupOnShutdown(Duration.ofSeconds(-1)))
+                .isInstanceOf(BackupException.Configuration.class);
+        assertThat(job().destination(disk()).backupOnShutdown(null).build().isBackupOnShutdown()).isFalse();
+    }
+
+    // ----------------------------------------------- #16 catching up at start
+
+    @Test
+    void aJobWhoseLastRunFailedCatchesUpAtStart() {
+        source.failingDumps = Integer.MAX_VALUE;
+        startAtNine(job().destination(disk()).maxRetries(0)
+                .schedule(DAILY_0230.catchUpIfMissed(Duration.ofMinutes(5))));
+        assertThat(manager.backupNow(JOB).getStatus()).isEqualTo(BackupStatus.FAILED);
+
+        manager.start();
+
+        assertThat(manager.nextRunOf(JOB)).contains(NINE.plusMinutes(5));
+    }
+
+    @Test
+    void aJobBackedUpSinceItWasDueIsNotCaughtUp() {
+        startAtNine(job().destination(disk())
+                .schedule(DAILY_0230.catchUpIfMissed(Duration.ofMinutes(5))));
+        assertThat(manager.backupNow(JOB).getStatus()).isEqualTo(BackupStatus.SUCCESS);
+
+        manager.start();
+
+        assertThat(manager.nextRunOf(JOB)).contains(NINE.plusDays(1).withHour(2).withMinute(30));
+    }
+
     // ----------------------------------------------------------------- helpers
+
+    private static final ZonedDateTime NINE = ZonedDateTime.of(2026, 3, 10, 9, 0, 0, 0, ZoneOffset.UTC);
+    private static final Schedule DAILY_0230 = Schedule.cron("0 30 2 * * *", ZoneOffset.UTC);
+
+    /** A manager whose clock stands at 09:00, six and a half hours after the job was due. */
+    private void startAtNine(BackupJob.Builder job) {
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("mgr"))
+                .clock(Clock.fixed(NINE.toInstant(), ZoneOffset.UTC))
+                .job(job.build())
+                .build();
+    }
 
     private BackupJob.Builder job() {
         return BackupJob.builder(JOB).source(source);
