@@ -1,15 +1,15 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-03
-- **Commit:** f6e7386 (main)
-- **Summary:** 18 done · 0 in progress · 9 remaining
+- **Commit:** 184bd20 (main)
+- **Summary:** 19 done · 0 in progress · 8 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
-are complete: issues #1 to #14 are all closed. Phase 4 has started: #16 is done, the other five
-are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on 0.4.0-SNAPSHOT, and
-#16 is not in a release yet. Tests were not run for this review. The CI run of #45, the same
-tree as f6e7386, passed on Ubuntu (315 tests, 2 skipped) and Windows (308, 34 skipped), and so
-did the run on `main` itself.
+are complete: issues #1 to #14 are all closed. Phase 4 is under way: #16 and #15 are done, the
+other four are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
+0.4.0-SNAPSHOT, and neither #16 nor #15 is in a release yet. Tests were not run for this review.
+The CI run of #47, the same tree as 184bd20, passed on Ubuntu (339 tests, 2 skipped) and Windows
+(332, 34 skipped), and so did the run on `main` itself.
 
 ## Done
 
@@ -49,13 +49,19 @@ did the run on `main` itself.
   indicator — `backup-manager-spring-boot-starter/`
 - [x] JavaFX panes (dashboard, history, schedule editor) and `FxBackupService` —
   `backup-manager-javafx/`
+- [x] The panes in English and Arabic, laid out right to left in Arabic, with dates, sizes and
+  digits for the locale; an application can reword any text or add a language with a bundle of
+  its own. Progress names its step (`ProgressStep`), so the panes word the engine's progress in
+  their language while the English `detail` stays as it was. Tested headless on Monocle, not
+  viewed in a real window — `fx/BackupMessages.java`, `fx/messages_ar.properties`,
+  `core/model/ProgressStep.java`, #15 #47
 
 ### Security
 - [x] Passwords never on a command line; the options file is owner-only on Windows and its
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 315 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 339 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -68,7 +74,6 @@ did the run on `main` itself.
 ## Remaining
 
 Phase 4 of #24, for the end user:
-- [ ] Arabic and RTL JavaFX screens — #15 (no `ResourceBundle` or `NodeOrientation` in the module)
 - [ ] Ready-made notifications on failure or stale backups: mail, Telegram, webhook — #17
   (`BackupListener` is the extension point; no notifier ships)
 - [ ] Scheduled automatic restore test with a report — #23 (`testRestore` exists, run by hand only)
@@ -93,8 +98,11 @@ Known limitation with no issue:
 - Can Google Drive service accounts store backups in a regular folder? They have no storage
   quota of their own, so uploads may need a Shared Drive (`supportsAllDrives`). Not verified
   against the real service.
-- The checkboxes of #24 are still unticked for phases 1 to 3 and for #16, although every one of
-  those issues is closed.
+- The checkboxes of #24 are still unticked for phases 1 to 3 and for #16 and #15, although every
+  one of those issues is closed.
+- Do the Arabic panes look right in a real window: the font, joined letters, alignment? Only the
+  headless tests have run them; `examples/README.md` gives the command for the desktop example
+  in Arabic.
 
 ## History
 - 2026-12-03 (c37bc59): First review. Phases 1–3 of #24 complete (#1–#14 closed), 0.2.0
@@ -104,3 +112,6 @@ Known limitation with no issue:
 - 2026-12-03 (f6e7386): #16 done (#45), the first item of phase 4: catch-up of a missed run
   and a backup on close; 315 tests. This file added (#44). 9 remaining; open questions
   unchanged.
+- 2026-12-03 (184bd20): #15 done (#47): the JavaFX panes in Arabic, right to left, and progress
+  that names its step; 339 tests. The previous update of this file merged as #46. 8 remaining;
+  a new open question on checking the Arabic panes in a real window.
