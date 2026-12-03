@@ -51,6 +51,8 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 
 **Scheduling and retention**
 - Cron expressions, fixed interval, daily, hourly and weekly schedules, with a pinned time zone
+- A run missed while the application was closed is made up soon after it starts again, and a
+  last backup can be taken as it closes, with a limit on how long closing waits for it
 - Retention by count, by age, grandfather-father-son (daily / weekly / monthly / yearly), and a
   minimum-kept floor
 
@@ -235,7 +237,8 @@ BackupManager manager = BackupManager.builder()
                 .destination(LocalStorageProvider.networkShare("nas", "\\\\nas\\backups"))
                 .compressor(new GzipCompressor())
                 .encryptWithPassword(encryptionPassword)
-                .dailyAt(2, 30)
+                .schedule(Schedule.dailyAt(2, 30).catchUpIfMissed(true))
+                .backupOnShutdown(Duration.ofSeconds(30))
                 .retention(RetentionRule.gfs(7, 4, 12, 0))
                 .build())
         .build();
@@ -245,9 +248,10 @@ BackupRecord record = manager.backupNow("main-db");   // run now
 manager.restore(record.getId());                      // restore
 ```
 
-Close it when the application shuts down:
+Close it when the application shuts down, after the backup the job asks for at shutdown:
 
 ```java
+manager.backupOnShutdown();
 manager.close();
 ```
 
@@ -277,7 +281,42 @@ its next checkpoint, and `running` stays true until the last operation the servi
 ended.
 
 `ScheduleEditorPane` shows the **next five actual run times** while you edit — the quickest way
-to catch a wrong cron expression before a month of missing backups does.
+to catch a wrong cron expression before a month of missing backups does. Its check box turns the
+catch-up of a missed run, described next, on or off.
+
+### Desktop applications that are not always running
+
+A desktop application is usually closed at night, so a job set for 02:30 would never run. Two
+settings cover that:
+
+- **`catchUpIfMissed(true)` on the schedule.** When the scheduler starts and the job's last
+  successful backup is older than the last time the schedule was due, the job runs a minute after
+  start instead of waiting for the next due time; `catchUpIfMissed(Duration)` sets another delay.
+  The last backup is read from the catalog, so this holds across restarts, and a job that has
+  never backed up successfully counts as having missed its run. When the schedule is about to
+  fire anyway, no second run is added.
+- **`backupOnShutdown(maxWait)` on the job.** `manager.backupOnShutdown()` backs up every job that
+  has it, waiting at most that long for each. A backup still going then is stopped and recorded as
+  failed, and closing never waits more than ten seconds past that: a backup that has not ended by
+  then, say because a destination hangs while its manifest is written, is left to finish in the
+  background. A job already backing up, say with its catch-up, is waited for instead of being
+  backed up twice.
+
+`backupOnShutdown()` blocks until the backups end, so call it off the JavaFX application thread
+while the window is showing:
+
+```java
+stage.setOnCloseRequest(event -> {
+    event.consume();
+    stage.getScene().getRoot().setDisable(true);
+    Thread.ofPlatform().name("backup-on-close").start(() -> {
+        manager.backupOnShutdown();
+        Platform.exit();            // Application.stop() then calls manager.close()
+    });
+});
+```
+
+The [desktop example](examples/desktop-javafx) does both for its database.
 
 ## Configuration
 
@@ -323,6 +362,7 @@ backup:
 
       schedule:
         cron: "0 30 2 * * *"
+        catch-up-if-missed: true      # down at 02:30? back up a minute after starting again
 
       compression: gzip
       encryption:
@@ -333,6 +373,9 @@ backup:
         keep-weekly: 4
         keep-monthly: 12
         minimum-kept: 3
+
+      backup-on-shutdown: true        # back up as the application stops,
+      shutdown-max-wait: 1m           # waiting at most this long
 
     user-documents:
       source:
@@ -347,6 +390,14 @@ backup:
       retention:
         keep-last: 20
 ```
+
+`catch-up-if-missed` and `backup-on-shutdown` are the two settings of
+[Desktop applications that are not always running](#desktop-applications-that-are-not-always-running);
+`catch-up-delay` changes the minute. The shutdown backups run as the context closes, while the
+backup manager and the data source are still up, one job after another. Keep
+`shutdown-max-wait` inside whatever stops the process from outside, such as the 30-second grace
+period Kubernetes gives by default. `run-on-startup: true` is different: it backs up every job at
+every start, whether a run was missed or not.
 
 `BackupManager` becomes an ordinary bean:
 
@@ -632,7 +683,7 @@ readable.
 
 ## Tests
 
-277 tests, including:
+315 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -647,6 +698,12 @@ readable.
   refused; a cancel that reaches the right run
 - A run past its timeout: a stalled source, a source deaf to interrupts, a dump waiting on a table
   locked by another MySQL or MariaDB connection, and a `mysqldump` that hangs
+- Catching up: a daily run missed while the application was closed and one that was not, a
+  manual backup since the due time, a failed last run, a catch-up the schedule would beat, a
+  fixed interval, and a catalog that cannot be read
+- A backup at shutdown stopped when its wait runs out, one stuck on a destination after its copy
+  is stored no longer holding up closing, a busy job waited for rather than backed up twice, and a
+  Spring context closing, but not a child context of it
 - Retention with incremental chains: the base of a kept backup survives, and a finished chain is
   pruned as a whole
 - File backups with a file locked by a real Windows lock, a file that shrinks, grows or fails
@@ -757,8 +814,8 @@ The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-star
 
 1. **Robustness:** encryption format v2.
 2. **Release readiness:** a first published release.
-3. **End-user product:** catch-up for missed schedules, Arabic and RTL screens, failure and
-   staleness notifications, scheduled restore tests, a standalone restore tool, a settings screen.
+3. **End-user product:** Arabic and RTL screens, failure and staleness notifications, scheduled
+   restore tests, a standalone restore tool, a settings screen.
 4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
 
 ## License

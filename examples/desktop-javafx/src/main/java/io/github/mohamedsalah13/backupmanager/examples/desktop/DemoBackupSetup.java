@@ -40,7 +40,12 @@ public final class DemoBackupSetup {
                 // a UNC share or a removable drive:
                 //   LocalStorageProvider.networkShare("nas", "\\\\nas\\backups")
                 .destination(new LocalStorageProvider("copy", root.resolve("backups-copy")))
-                .schedule(Schedule.dailyAt(2, 30))
+                // A desktop application is rarely open at 02:30. If it was closed then, the
+                // backup runs a minute after it next starts instead of being skipped.
+                .schedule(Schedule.dailyAt(2, 30).catchUpIfMissed(true))
+                // And one last backup as the window closes, which closing waits for at most
+                // 30 seconds. DesktopExampleApp asks for it with manager.backupOnShutdown().
+                .backupOnShutdown(Duration.ofSeconds(30))
                 .retention(RetentionRule.gfs(7, 4, 6, 0).setMinimumKept(2))
                 .verifyAfterStore(true);
 

@@ -43,6 +43,7 @@ public final class BackupJob {
     private final int maxRetries;
     private final Duration retryDelay;
     private final boolean requireAllDestinations;
+    private final Duration shutdownBackupWait;
 
     private BackupJob(Builder b) {
         this.name = b.name;
@@ -62,6 +63,7 @@ public final class BackupJob {
         this.maxRetries = b.maxRetries;
         this.retryDelay = b.retryDelay;
         this.requireAllDestinations = b.requireAllDestinations;
+        this.shutdownBackupWait = b.shutdownBackupWait;
     }
 
     public static Builder builder(String name) {
@@ -143,6 +145,16 @@ public final class BackupJob {
         return requireAllDestinations;
     }
 
+    /** True when the job is backed up as the application closes; see {@link Builder#backupOnShutdown}. */
+    public boolean isBackupOnShutdown() {
+        return shutdownBackupWait != null;
+    }
+
+    /** The longest the application waits for this job's backup as it closes, or {@code null} for none. */
+    public Duration getShutdownBackupWait() {
+        return shutdownBackupWait;
+    }
+
     @Override
     public String toString() {
         return "BackupJob[" + name + " " + source.type() + " -> "
@@ -168,6 +180,7 @@ public final class BackupJob {
         private int maxRetries = 2;
         private Duration retryDelay = Duration.ofSeconds(30);
         private boolean requireAllDestinations;
+        private Duration shutdownBackupWait;
 
         private Builder(String name) {
             if (name == null || name.isBlank()) {
@@ -308,6 +321,25 @@ public final class BackupJob {
 
         public Builder requireAllDestinations(boolean require) {
             this.requireAllDestinations = require;
+            return this;
+        }
+
+        /**
+         * Backs the job up as the application closes, waiting at most {@code maxWait} for it.
+         *
+         * <p>This marks the job; the backup itself happens when the application calls
+         * {@code BackupManager.backupOnShutdown()} on its way out. The Spring Boot starter does
+         * that when the context closes. A backup still running at {@code maxWait} is stopped and
+         * recorded as failed.
+         *
+         * @param maxWait how long closing may wait for this job; null for no backup at shutdown
+         */
+        public Builder backupOnShutdown(Duration maxWait) {
+            if (maxWait != null && (maxWait.isZero() || maxWait.isNegative())) {
+                throw new BackupException.Configuration(
+                        "Job '" + name + "': the wait for a backup at shutdown must be positive but was " + maxWait);
+            }
+            this.shutdownBackupWait = maxWait;
             return this;
         }
 

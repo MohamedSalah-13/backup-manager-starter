@@ -11,6 +11,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -114,5 +117,26 @@ class DemoBackupSetupTest {
 
         assertThat(manager.nextRunOf("customers-db")).isPresent();
         assertThat(manager.nextRunOf("documents")).isPresent();
+    }
+
+    @Test
+    void aDatabaseNeverBackedUpIsBackedUpAMinuteAfterStartNotAt0230() {
+        manager.start();
+
+        // Booked a minute out by the catch-up; the next 02:30 is hours away at any time of day
+        // but the minutes just before it.
+        assertThat(manager.nextRunOf("customers-db")).get()
+                .satisfies(next -> assertThat(next).isBefore(ZonedDateTime.now().plusMinutes(2)));
+    }
+
+    @Test
+    void closingBacksUpTheDatabaseAndNothingElse() {
+        List<BackupRecord> records = manager.backupOnShutdown();
+
+        assertThat(manager.getJob("customers-db").orElseThrow().getShutdownBackupWait())
+                .isEqualTo(Duration.ofSeconds(30));
+        assertThat(records).extracting(BackupRecord::getJobName).containsExactly("customers-db");
+        assertThat(records).extracting(BackupRecord::getStatus).containsExactly(BackupStatus.SUCCESS);
+        assertThat(manager.history("documents")).isEmpty();
     }
 }

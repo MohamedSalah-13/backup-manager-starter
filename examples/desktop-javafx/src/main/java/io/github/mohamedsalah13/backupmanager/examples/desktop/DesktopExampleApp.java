@@ -6,6 +6,7 @@ import io.github.mohamedsalah13.backupmanager.fx.BackupHistoryPane;
 import io.github.mohamedsalah13.backupmanager.fx.FxBackupService;
 import io.github.mohamedsalah13.backupmanager.fx.ScheduleEditorPane;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
@@ -48,6 +49,7 @@ public class DesktopExampleApp extends Application {
     private FxBackupService service;
     private DemoDatabase database;
     private Label rowCountLabel;
+    private boolean closing;
 
     @Override
     public void init() throws Exception {
@@ -86,6 +88,21 @@ public class DesktopExampleApp extends Application {
 
         stage.setTitle("Backup Manager — desktop example");
         stage.setScene(new Scene(layout, 1080, 680));
+        stage.setOnCloseRequest(event -> {
+            // Closing takes one last backup of the jobs that ask for it (see DemoBackupSetup).
+            // It runs off the JavaFX thread, so the window keeps painting while it waits.
+            event.consume();
+            if (closing) {
+                return;
+            }
+            closing = true;
+            layout.setDisable(true);
+            stage.setTitle("Backing up before closing…");
+            Thread.ofPlatform().name("backup-on-close").start(() -> {
+                manager.backupOnShutdown();
+                Platform.exit();
+            });
+        });
         stage.show();
 
         log.info("Backups are written under {}", ROOT.toAbsolutePath());

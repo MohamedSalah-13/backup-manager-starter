@@ -11,7 +11,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationContextAware;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 
 import javax.sql.DataSource;
@@ -100,15 +103,39 @@ public class BackupAutoConfiguration {
         return new BackupLifecycle(manager, properties);
     }
 
-    /** Starts the scheduler and, if asked, runs every job once at startup. */
-    public static class BackupLifecycle {
+    /**
+     * Starts the scheduler and, if asked, runs every job once at startup; backs up the jobs that
+     * ask for it as the application shuts down.
+     */
+    public static class BackupLifecycle implements ApplicationContextAware {
 
         private final BackupManager manager;
         private final BackupProperties properties;
+        private ApplicationContext context;
 
         public BackupLifecycle(BackupManager manager, BackupProperties properties) {
             this.manager = manager;
             this.properties = properties;
+        }
+
+        @Override
+        public void setApplicationContext(ApplicationContext context) {
+            this.context = context;
+        }
+
+        /**
+         * Runs the shutdown backups. The context closes in this order: this event, the
+         * lifecycle beans stopping, then the beans being destroyed, the backup manager and the
+         * data source among them. So both are still there.
+         */
+        @EventListener(ContextClosedEvent.class)
+        public void onClosing(ContextClosedEvent event) {
+            // A child context, such as Actuator's on a separate management port, publishes its
+            // own closing to this one as well; only this context's own closing counts.
+            if (context != null && event.getApplicationContext() != context) {
+                return;
+            }
+            manager.backupOnShutdown();
         }
 
         @EventListener(ApplicationReadyEvent.class)

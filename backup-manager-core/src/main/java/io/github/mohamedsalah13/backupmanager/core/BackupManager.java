@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -35,8 +36,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -72,6 +75,13 @@ public class BackupManager implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(BackupManager.class);
 
+    /**
+     * How long past its wait a backup at shutdown is given to stop before the call stops waiting
+     * for it: the watchdog interrupts a run five seconds after stopping it, and the run then
+     * records its outcome.
+     */
+    static final Duration SHUTDOWN_STOP_GRACE = Duration.ofSeconds(10);
+
     private final Map<String, BackupJob> jobs = new ConcurrentHashMap<>();
     /** What each busy job is doing. A job is absent while idle. */
     private final Map<String, Activity> active = new ConcurrentHashMap<>();
@@ -97,7 +107,8 @@ public class BackupManager implements AutoCloseable {
         this.catalogRebuilder = new CatalogRebuilder(catalog, workRoot);
         this.ownsExecutor = b.executor == null;
         this.workers = b.executor != null ? b.executor : defaultExecutor(b.parallelism);
-        this.scheduler = new BackupScheduler(this::runScheduled);
+        this.scheduler = new BackupScheduler(this::runScheduled, b.clock,
+                jobName -> catalog.findLatestSuccessful(jobName).map(BackupRecord::getStartedAt));
         b.jobs.forEach(job -> jobs.put(job.getName(), job));
     }
 
@@ -211,6 +222,141 @@ public class BackupManager implements AutoCloseable {
         return submit(jobName, activity, () -> backupEngine.run(job, type, progress, activity.cancel()));
     }
 
+    /**
+     * Backs up every job that asks for a backup at shutdown, as the application closes.
+     *
+     * <p>Call it on the way out, before {@link #close()}: from a JavaFX close request, a shutdown
+     * hook, or wherever the application learns that it is closing. The Spring Boot starter calls
+     * it when the context closes. Jobs opt in with {@link BackupJob.Builder#backupOnShutdown},
+     * and each is handled as {@link #backupOnShutdown(String, Duration)} describes, one after
+     * another, with the wait that job asked for.
+     *
+     * @return the records of the backups this call ran, failed ones included
+     */
+    public List<BackupRecord> backupOnShutdown() {
+        List<BackupRecord> results = new ArrayList<>();
+        for (BackupJob job : jobs.values()) {
+            if (job.isEnabled() && job.isBackupOnShutdown()) {
+                backupOnShutdown(job.getName(), job.getShutdownBackupWait()).ifPresent(results::add);
+            }
+        }
+        return results;
+    }
+
+    /** As {@link #backupOnShutdown(String, Duration, ProgressCallback)}, reporting no progress. */
+    public Optional<BackupRecord> backupOnShutdown(String jobName, Duration maxWait) {
+        return backupOnShutdown(jobName, maxWait, ProgressCallback.NOOP);
+    }
+
+    /**
+     * Backs up a job as the application closes, waiting at most {@code maxWait} for it.
+     *
+     * <p>It blocks the calling thread until the backup ends, so call it off the JavaFX
+     * application thread while a window is showing, or the window stops responding:
+     *
+     * <pre>{@code
+     * stage.setOnCloseRequest(event -> {
+     *     event.consume();
+     *     stage.getScene().getRoot().setDisable(true);
+     *     Thread.ofPlatform().name("backup-on-close").start(() -> {
+     *         manager.backupOnShutdown("main-db", Duration.ofSeconds(30));
+     *         Platform.exit();
+     *     });
+     * });
+     * }</pre>
+     *
+     * <p>A backup still going when {@code maxWait} is up is stopped the way one that overruns the
+     * job's timeout is, and recorded as failed. Stopping it usually takes a few seconds more. The
+     * job's own timeout applies instead when it is shorter.
+     *
+     * <p>Whatever happens, this returns no later than {@code maxWait} plus ten seconds. The backup
+     * runs on a daemon thread of its own, and if it has not ended by then, the call stops waiting
+     * and leaves it to finish in the background, or to end with the process. That covers what the
+     * deadline does not: once the copies are stored and verified, the backup is recorded, and
+     * writing the manifests and applying retention are not stopped by a deadline, so a destination
+     * that hangs there would otherwise hold up closing for good.
+     *
+     * <p>When the job is already busy, with a scheduled run or a catch-up that started a moment
+     * earlier, no second backup is started. This waits for that run instead, within the same
+     * {@code maxWait}, and leaves it running if it has not finished by then.
+     *
+     * @return the record of the backup this call ran, failed or not; empty when the job was busy
+     *         and this call waited for the run already in progress instead, or when the backup
+     *         had not ended when the call stopped waiting for it
+     */
+    public Optional<BackupRecord> backupOnShutdown(String jobName, Duration maxWait,
+                                                   ProgressCallback progress) {
+        if (maxWait == null || maxWait.isZero() || maxWait.isNegative()) {
+            throw new BackupException.Configuration(
+                    "The wait for a backup at shutdown must be positive but was " + maxWait);
+        }
+        BackupJob job = requireJob(jobName);
+        Activity activity;
+        try {
+            activity = claim(jobName, Activity.BACKUP);
+        } catch (BackupException.Busy e) {
+            awaitIdle(jobName, maxWait, e.getMessage());
+            return Optional.empty();
+        }
+        log.info("Backing up job '{}' before the application closes, waiting at most {}", jobName, maxWait);
+        CompletableFuture<BackupRecord> outcome = new CompletableFuture<>();
+        try {
+            Thread.ofPlatform().daemon(true).name("backup-on-shutdown-" + jobName).start(() -> {
+                try {
+                    outcome.complete(backupEngine.run(job, null, progress, activity.cancel(), maxWait));
+                } catch (Throwable t) {
+                    outcome.completeExceptionally(t);
+                } finally {
+                    release(jobName, activity);
+                }
+            });
+        } catch (RuntimeException | Error e) {
+            // The thread never started, so nothing else will release the job.
+            release(jobName, activity);
+            throw e;
+        }
+        Duration callLimit = maxWait.plus(SHUTDOWN_STOP_GRACE);
+        try {
+            return Optional.of(outcome.get(callLimit.toMillis(), TimeUnit.MILLISECONDS));
+        } catch (TimeoutException e) {
+            activity.cancel().set(true);
+            log.warn("The backup of job '{}' at shutdown has not ended after {}; no longer waiting for it",
+                    jobName, callLimit);
+            return Optional.empty();
+        } catch (InterruptedException e) {
+            activity.cancel().set(true);
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (e.getCause() instanceof Error error) {
+                throw error;
+            }
+            throw new BackupException("The backup of job '" + jobName + "' at shutdown failed", e.getCause());
+        }
+    }
+
+    /** Waits up to {@code maxWait} for what the job is doing to end. */
+    private void awaitIdle(String jobName, Duration maxWait, String busy) {
+        Activity current = active.get(jobName);
+        if (current == null) {
+            return;
+        }
+        log.info("{}; waiting at most {} for it to finish instead of backing up again at shutdown",
+                busy, maxWait);
+        try {
+            current.done().get(maxWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            log.warn("The {} of job '{}' is still running after {}; leaving it", current.kind(), jobName, maxWait);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            // Never completed exceptionally; nothing to wait for either way.
+        }
+    }
+
     /** Runs every enabled job in sequence, leaving out any that is busy already. */
     public List<BackupRecord> backupAll(ProgressCallback progress) {
         List<BackupRecord> results = new ArrayList<>();
@@ -263,7 +409,7 @@ public class BackupManager implements AutoCloseable {
 
     /** Marks the job busy, or refuses if it already is. */
     private Activity claim(String jobName, String kind) {
-        Activity mine = new Activity(kind, Instant.now(), new AtomicBoolean());
+        Activity mine = new Activity(kind, Instant.now(), new AtomicBoolean(), new CompletableFuture<>());
         Activity current = active.putIfAbsent(jobName, mine);
         if (current != null) {
             String since = LocalTime.ofInstant(current.since(), ZoneId.systemDefault())
@@ -277,6 +423,7 @@ public class BackupManager implements AutoCloseable {
 
     private void release(String jobName, Activity activity) {
         active.remove(jobName, activity);
+        activity.done().complete(null);
     }
 
     /**
@@ -322,8 +469,8 @@ public class BackupManager implements AutoCloseable {
         return future;
     }
 
-    /** One job's current backup or restore, and the flag that cancels it. */
-    private record Activity(String kind, Instant since, AtomicBoolean cancel) {
+    /** One job's current backup or restore, the flag that cancels it, and its end. */
+    private record Activity(String kind, Instant since, AtomicBoolean cancel, CompletableFuture<Void> done) {
         static final String BACKUP = "backup";
         static final String RESTORE = "restore";
     }

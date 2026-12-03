@@ -7,6 +7,7 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
+import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
@@ -33,6 +34,10 @@ import java.util.Locale;
  * {@code 0 0 * * *} means hourly in six-field form and daily in five-field form — and
  * seeing the actual dates catches that immediately, rather than a month later when
  * somebody notices the backups are missing.
+ *
+ * <p>Below the schedule, a check box makes up a run missed while the application was closed
+ * (see {@link Schedule#catchUpIfMissed(boolean)}). It starts as the initial schedule has it,
+ * and keeps that schedule's catch-up delay.
  */
 public class ScheduleEditorPane extends VBox {
 
@@ -56,6 +61,8 @@ public class ScheduleEditorPane extends VBox {
     private final TextField cronField = new TextField("0 0 2 * * *");
     private final Label cronError = new Label();
     private final ListView<String> preview = new ListView<>();
+    private final CheckBox catchUp = new CheckBox("Make up a run missed while the application was closed");
+    private Duration catchUpDelay = Schedule.DEFAULT_CATCH_UP_DELAY;
 
     public ScheduleEditorPane() {
         this(Schedule.manual());
@@ -125,14 +132,21 @@ public class ScheduleEditorPane extends VBox {
         preview.setPrefHeight(140);
         preview.setPlaceholder(new Label("This schedule never fires on its own."));
 
+        catchUp.setWrapText(true);
+
         getChildren().addAll(
                 new Label("When should this backup run?"),
                 grid,
+                catchUp,
                 new Label("Next runs:"),
                 preview);
     }
 
     private void applyInitial(Schedule initial) {
+        if (initial != null && initial.isCatchUpIfMissed()) {
+            catchUp.setSelected(true);
+            catchUpDelay = initial.getCatchUpDelay();
+        }
         if (initial == null || initial.getKind() == Schedule.Kind.MANUAL) {
             manualMode.setSelected(true);
             return;
@@ -167,6 +181,7 @@ public class ScheduleEditorPane extends VBox {
         intervalSpinner.valueProperty().addListener((o, a, b) -> rebuildSchedule());
         intervalUnit.valueProperty().addListener((o, a, b) -> rebuildSchedule());
         cronField.textProperty().addListener((o, a, b) -> rebuildSchedule());
+        catchUp.selectedProperty().addListener((o, a, b) -> rebuildSchedule());
         updateEnabledState();
     }
 
@@ -183,6 +198,8 @@ public class ScheduleEditorPane extends VBox {
         intervalSpinner.setDisable(!interval);
         intervalUnit.setDisable(!interval);
         cronField.setDisable(!cron);
+        // A manual schedule has no runs to miss.
+        catchUp.setDisable(selected == null || selected == manualMode);
     }
 
     private void rebuildSchedule() {
@@ -216,6 +233,9 @@ public class ScheduleEditorPane extends VBox {
             return;
         }
 
+        if (result.isAutomatic() && catchUp.isSelected()) {
+            result = result.catchUpIfMissed(catchUpDelay);
+        }
         schedule.set(result);
         updatePreview(result);
     }
