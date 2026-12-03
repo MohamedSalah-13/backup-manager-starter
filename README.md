@@ -27,7 +27,7 @@ customer's machine, or a Spring Boot service — rather than for servers managed
 administrator with cron and shell scripts. The core runs in any plain Java application without
 Spring; with Spring Boot it is configured entirely from `application.yml`.
 
-> **Status:** `0.2.0`. The API may still change before 1.0. Read
+> **Status:** `0.3.0`. The API may still change before 1.0. Read
 > [Known limitations](#known-limitations) before relying on it for real data.
 
 ## Features
@@ -66,7 +66,29 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 
 ## What's New
 
-The full list is in [CHANGELOG.md](CHANGELOG.md).
+Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
+
+### 0.3.0
+
+> **Upgrading:** 0.3.0 reads backups written by 0.2.0. A MySQL or MariaDB backup taken over JDBC
+> by an earlier version, of a database with a view that calls a function or reads a view whose
+> name sorts after its own, still fails to restore: take a new full backup of such a database
+> after upgrading.
+
+**New**
+- Integration tests for MySQL and MariaDB, S3, Google Drive, Dropbox and the JavaFX service:
+  277 tests in all.
+
+**Fixed**
+- MySQL and MariaDB: a database with a view that calls a function, or a view on another view,
+  now restores from a JDBC dump.
+- MySQL and MariaDB: a restore onto a server that no longer has the database creates it instead
+  of failing.
+- S3: with a `keyPrefix`, rebuilding the catalog from the bucket failed for a job whose folder
+  had the prefix's name.
+- Dropbox: a backup someone removed by hand no longer blocks retention.
+- JavaFX: a failed backup reaches `onFailure`, not `onSuccess`; cancelling the returned task
+  stops the backup; `running` stays true until the last operation ends.
 
 ### 0.2.0
 
@@ -85,43 +107,6 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
   local users while the tool ran. Only its owner can now.
 - A database password containing `#` was cut short in that file and the login failed.
 - A corrupt iteration count in an encrypted file could hold a restore for hours.
-
-### 0.1.0
-
-The first release.
-
-**New**
-- Two runnable examples that need no external setup: a JavaFX desktop application and a
-  Spring Boot service.
-
-**Improved**
-- A job with `enabled: false` is no longer created at all, so a cloud job can stay in the
-  configuration until its credentials exist without requiring its SDK.
-- Coordinates moved to the `io.github.mohamedsalah13` namespace.
-
-**Fixed**
-- On Linux, backing up or restoring through `mysqldump` and `mysql` with the host `localhost`
-  reached the local socket file and ignored the port: a different server from the one JDBC
-  reaches, or none. The tools now connect over TCP, like the driver.
-- A destination that is down no longer makes the job dump the database again. It is offered the
-  same staged file again, alone, and the run leaves one record. Before, each retry was a whole new
-  run: three dumps, three copies on the healthy destinations and three `PARTIAL` records.
-- A job runs one thing at a time. A second backup or a restore of a busy job is refused with
-  `BackupException.Busy` instead of running alongside it, and `cancel` reaches the run it was
-  meant for.
-- The job `timeout` is enforced. A run still going at the deadline is stopped and recorded as
-  failed, including a dump blocked on a locked table or a `mysqldump` that has stopped writing.
-- Restoring through the `mysql` client always failed with MySQL's own tools: the command line
-  carried an option only MariaDB's client knows. Backing up through `mysqldump` always failed
-  with MariaDB's tools, for the mirror-image reason, and with MySQL 8's tools against a MariaDB
-  server. The command line is now built for the tools that are installed.
-- The JDBC dump of a MySQL database was empty when MySQL's own driver (Connector/J) was used: it
-  listed no tables and still reported success. **Backups taken that way before this fix hold no
-  data; take a new one.** The `mysqldump` path was not affected.
-- The JDBC dump now reads every table in one transaction, so it is consistent while the
-  application keeps writing.
-- A Spring application no longer fails to start when an optional module (MySQL, S3, Google
-  Drive, Dropbox) is absent from the classpath.
 
 ## Tech Stack
 
@@ -176,7 +161,7 @@ Then the core:
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-core</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -186,12 +171,12 @@ Then the modules your project needs:
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-db-mysql</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-javafx</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -202,7 +187,7 @@ repositories {
     maven("https://jitpack.io")
 }
 dependencies {
-    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.2.0")
+    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.3.0")
 }
 ```
 
@@ -304,7 +289,7 @@ Add the starter:
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-spring-boot-starter</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
