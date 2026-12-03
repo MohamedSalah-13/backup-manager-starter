@@ -27,7 +27,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 العميل، أو خدمة Spring Boot — لا للسيرفرات التي يديرها مسؤول نظام بـ cron وسكربتات. النواة
 تعمل في أي تطبيق Java عادي بدون Spring، ومع Spring Boot تُضبط بالكامل من `application.yml`.
 
-> **الحالة:** `0.2.0`. قد تتغير الواجهة قبل 1.0. اقرأ
+> **الحالة:** `0.3.0`. قد تتغير الواجهة قبل 1.0. اقرأ
 > [القيود المعروفة](#القيود-المعروفة) قبل الاعتماد عليها مع بيانات حقيقية.
 
 ## الميزات
@@ -65,7 +65,26 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 
 ## ما الجديد
 
-القائمة الكاملة في [CHANGELOG.md](CHANGELOG.md).
+الإصدارات الأقدم والقائمة الكاملة في [CHANGELOG.md](CHANGELOG.md).
+
+### 0.3.0
+
+> **عند الترقية:** 0.3.0 يقرأ النسخ التي كتبها 0.2.0. لكن نسخة MySQL أو MariaDB أُخذت عبر JDBC
+> بإصدار أقدم، لقاعدة فيها view تستدعي function أو تقرأ من view اسمها يأتي بعد اسمها في الترتيب،
+> ما زالت تفشل عند الاستعادة: خذ نسخة كاملة جديدة لمثل هذه القاعدة بعد الترقية.
+
+**جديد**
+- اختبارات تكامل لـ MySQL و MariaDB و S3 و Google Drive و Dropbox وخدمة JavaFX: 277 اختباراً في
+  المجموع.
+
+**إصلاحات**
+- MySQL و MariaDB: القاعدة التي فيها view تستدعي function، أو view مبنية على view أخرى، تُستعاد
+  الآن من dump عبر JDBC.
+- MySQL و MariaDB: الاستعادة على سيرفر لم تعد فيه القاعدة تنشئها بدل أن تفشل.
+- S3: مع `keyPrefix`، كانت إعادة بناء الفهرس من الـ bucket تفشل لمهمة مجلدها بنفس اسم الـ prefix.
+- Dropbox: نسخة حذفها أحد يدوياً لم تعد تعطّل الـ retention.
+- JavaFX: النسخة الفاشلة تصل إلى `onFailure` لا `onSuccess`، وإلغاء الـ task المُعاد يوقف النسخ،
+  و`running` يبقى true حتى تنتهي آخر عملية.
 
 ### 0.2.0
 
@@ -82,39 +101,6 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
   مستخدمي الجهاز الآخرين أثناء عمل الأداة. الآن لا يقرؤه إلا مالكه.
 - كلمة مرور قاعدة البيانات التي فيها `#` كانت تُقطع في ذلك الملف فيفشل الدخول.
 - رقم تكرارات تالف في ملف مشفّر كان يعلّق الاستعادة لساعات.
-
-### 0.1.0
-
-أول إصدار.
-
-**جديد**
-- مثالان يعملان بدون أي إعداد خارجي: تطبيق سطح مكتب JavaFX وخدمة Spring Boot.
-
-**تحسينات**
-- المهمة التي عليها `enabled: false` لا تُنشأ أصلاً، فتبقى مهمة سحابية في الإعدادات حتى تتوفر
-  بيانات اعتمادها دون أن تفرض الـ SDK الخاص بها.
-- الإحداثيات انتقلت إلى النطاق `io.github.mohamedsalah13`.
-
-**إصلاحات**
-- على لينكس، كان النسخ أو الاستعادة عبر `mysqldump` و`mysql` مع المضيف `localhost` يتصل بملف
-  الـ socket المحلي ويتجاهل المنفذ: سيرفر غير الذي يصل إليه JDBC، أو لا سيرفر. الأدوات تتصل الآن
-  عبر TCP مثل الـ driver.
-- الوجهة المتوقفة لم تعد تجعل المهمة تعيد الـ dump. يُعرض عليها الملف المرحلي نفسه من جديد، وحدها،
-  ويخرج التشغيل بسجل واحد. قبل ذلك كانت كل إعادة محاولة تشغيلاً جديداً كاملاً: ثلاث عمليات dump،
-  وثلاث نسخ على الوجهات السليمة، وثلاثة سجلات `PARTIAL`.
-- المهمة تفعل شيئاً واحداً في كل وقت. نسخة ثانية أو استعادة لمهمة مشغولة تُرفض بـ
-  `BackupException.Busy` بدل أن تعمل بجانبها، و`cancel` يصل إلى التشغيل المقصود.
-- الإعداد `timeout` أصبح مطبّقاً. التشغيل الذي ما زال يعمل عند المهلة يُوقف ويُسجَّل فاشلاً، ومن ذلك
-  dump ينتظر جدولاً مقفولاً، أو `mysqldump` توقفت عن الكتابة.
-- الاستعادة عبر أداة `mysql` كانت تفشل دائماً مع أدوات MySQL نفسها: سطر الأوامر كان يحمل خياراً
-  لا تعرفه إلا أداة MariaDB. والنسخ عبر `mysqldump` كان يفشل دائماً مع أدوات MariaDB للسبب
-  المعاكس، ومع أدوات MySQL 8 ضد سيرفر MariaDB. سطر الأوامر يُبنى الآن للأدوات المثبتة فعلاً.
-- الـ dump عبر JDBC لقاعدة MySQL كان يخرج فارغاً مع الـ driver الرسمي لـ MySQL (Connector/J): لا
-  يسرد أي جدول ومع ذلك يسجّل نجاحاً. **النسخ المأخوذة بهذا المسار قبل الإصلاح لا تحوي بيانات؛ خذ
-  نسخة جديدة.** مسار `mysqldump` لم يتأثر.
-- الـ dump عبر JDBC يقرأ الآن كل الجداول في معاملة واحدة، فيخرج متسقاً والتطبيق مستمر في الكتابة.
-- تطبيق Spring لم يعد يفشل في الإقلاع عند غياب موديول اختياري (MySQL، S3، Google Drive،
-  Dropbox) عن الـ classpath.
 
 ## التقنيات
 
@@ -175,7 +161,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-core</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -189,12 +175,12 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-db-mysql</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-javafx</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -209,7 +195,7 @@ repositories {
     maven("https://jitpack.io")
 }
 dependencies {
-    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.2.0")
+    implementation("com.github.MohamedSalah-13.backup-manager-starter:backup-manager-core:0.3.0")
 }
 ```
 
@@ -341,7 +327,7 @@ runButton.disableProperty().bind(service.runningProperty());
 <dependency>
     <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
     <artifactId>backup-manager-spring-boot-starter</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 

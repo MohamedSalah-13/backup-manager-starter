@@ -6,6 +6,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+**Upgrading:** the file format has not changed; 0.3.0 reads backups written by 0.2.0. But a
+JDBC dump keeps the order it was written in, so a MySQL or MariaDB backup taken over JDBC by 0.2.0
+or earlier, of a database with a view that calls a function or reads a view whose name sorts
+after its own, still fails to restore. Take a new full backup of such a database after upgrading. Backups made by `mysqldump`
+are not affected. Code that calls these directly sees two changes: `S3StorageProvider.list`
+returns whole keys, `keyPrefix` included, and `FxBackupService` sends a failed backup to
+`onFailure` instead of `onSuccess`.
+
 ### Added
 
 - Tests that run a whole MySQL and MariaDB database through each dump path and back onto a
@@ -125,6 +135,7 @@ These are fixes to the code as it stood on GitHub before this release.
   ([#8](https://github.com/MohamedSalah-13/backup-manager-starter/issues/8)).
 - A Spring application failed to start when an optional module was absent from the classpath.
 
-[Unreleased]: https://github.com/MohamedSalah-13/backup-manager-starter/compare/0.2.0...HEAD
+[Unreleased]: https://github.com/MohamedSalah-13/backup-manager-starter/compare/0.3.0...HEAD
+[0.3.0]: https://github.com/MohamedSalah-13/backup-manager-starter/releases/tag/0.3.0
 [0.2.0]: https://github.com/MohamedSalah-13/backup-manager-starter/releases/tag/0.2.0
 [0.1.0]: https://github.com/MohamedSalah-13/backup-manager-starter/releases/tag/0.1.0
