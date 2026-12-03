@@ -5,6 +5,8 @@ import io.github.mohamedsalah13.backupmanager.core.api.BackupSource;
 import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressMessage;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,12 +94,12 @@ public class SqliteBackupSource implements BackupSource {
     public void dump(BackupContext ctx, OutputStream out) throws Exception {
         Path snapshot = ctx.getWorkDir().resolve("sqlite-snapshot-" + System.nanoTime() + ".db");
         try {
-            ctx.report(BackupPhase.DUMPING, "Creating a consistent SQLite snapshot");
+            ctx.report(BackupPhase.DUMPING, ProgressStep.SQLITE_SNAPSHOT.with());
             createSnapshot(snapshot);
 
             long size = Files.size(snapshot);
             ctx.putAttribute("sqliteBytes", String.valueOf(size));
-            ctx.report(BackupPhase.DUMPING, "Snapshot of " + FileNames.humanSize(size), 0, size);
+            ctx.report(BackupPhase.DUMPING, ProgressStep.SNAPSHOT_SIZE.with(ProgressMessage.size(size)), 0, size);
 
             try (InputStream in = Files.newInputStream(snapshot)) {
                 in.transferTo(out);

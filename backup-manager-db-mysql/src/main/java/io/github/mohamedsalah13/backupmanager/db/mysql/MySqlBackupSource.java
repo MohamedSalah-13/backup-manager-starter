@@ -6,6 +6,8 @@ import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressMessage;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.util.CountingOutputStream;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import io.github.mohamedsalah13.backupmanager.core.util.ProcessRunner;
@@ -172,7 +174,7 @@ public class MySqlBackupSource implements BackupSource {
             return;
         }
 
-        ctx.report(BackupPhase.DUMPING, "Running mysqldump");
+        ctx.report(BackupPhase.DUMPING, ProgressStep.MYSQLDUMP.with());
         CountingOutputStream written = new CountingOutputStream(out);
         try {
             dumpWithNativeTool(ctx, written);
@@ -196,7 +198,7 @@ public class MySqlBackupSource implements BackupSource {
     }
 
     private void dumpWithJdbc(BackupContext ctx, OutputStream out) throws Exception {
-        ctx.report(BackupPhase.DUMPING, "Exporting over JDBC");
+        ctx.report(BackupPhase.DUMPING, ProgressStep.JDBC_EXPORT.with());
         // The writer must not close the stream; the engine owns it.
         PrintWriter writer = new PrintWriter(
                 new OutputStreamWriter(out, StandardCharsets.UTF_8), false);
@@ -292,7 +294,7 @@ public class MySqlBackupSource implements BackupSource {
             long bytes = ProcessRunner.of(command)
                     .cancelWhen(ctx::isCancelled)
                     .onBytes(written -> ctx.report(BackupPhase.DUMPING,
-                            "Dumped " + FileNames.humanSize(written), written, estimateSize()))
+                            ProgressStep.DUMPED.with(ProgressMessage.size(written)), written, estimateSize()))
                     .pipeTo(out);
             ctx.putAttribute("dumpBytes", String.valueOf(bytes));
 
@@ -322,10 +324,10 @@ public class MySqlBackupSource implements BackupSource {
 
         createDatabaseIfMissing(targetDatabase);
         if (useNative) {
-            ctx.report(BackupPhase.PREPARING, "Restoring with the mysql client");
+            ctx.report(BackupPhase.PREPARING, ProgressStep.MYSQL_CLIENT_RESTORE.with());
             restoreWithNativeTool(ctx, in, targetDatabase);
         } else {
-            ctx.report(BackupPhase.PREPARING, "Restoring over JDBC");
+            ctx.report(BackupPhase.PREPARING, ProgressStep.JDBC_RESTORE.with());
             restoreWithJdbc(ctx, in, targetDatabase);
         }
     }

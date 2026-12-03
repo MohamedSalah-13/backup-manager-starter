@@ -4,6 +4,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
 import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import com.dropbox.core.DbxException;
 import com.dropbox.core.DbxRequestConfig;
 import com.dropbox.core.v2.DbxClientV2;
@@ -137,7 +138,7 @@ public class DropboxStorageProvider implements StorageProvider {
                 .withAutorename(false)
                 .withMute(true)
                 .uploadAndFinish(in);
-        progress.report(name, BackupPhase.UPLOADING, "Uploaded to Dropbox", size, size);
+        progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADED_TO.with("Dropbox"), size, size);
         return metadata;
     }
 
@@ -151,7 +152,7 @@ public class DropboxStorageProvider implements StorageProvider {
                 .getSessionId();
 
         long uploaded = first;
-        progress.report(name, BackupPhase.UPLOADING, "Uploading to Dropbox", uploaded, size);
+        progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADING_TO.with("Dropbox"), uploaded, size);
 
         while (true) {
             int read = in.readNBytes(buffer, 0, buffer.length);
@@ -168,13 +169,13 @@ public class DropboxStorageProvider implements StorageProvider {
                         .build();
                 FileMetadata metadata = client.files().uploadSessionFinish(cursor, commit)
                         .uploadAndFinish(new java.io.ByteArrayInputStream(buffer, 0, read), read);
-                progress.report(name, BackupPhase.UPLOADING, "Uploaded to Dropbox", size, size);
+                progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADED_TO.with("Dropbox"), size, size);
                 return metadata;
             }
             client.files().uploadSessionAppendV2(cursor)
                     .uploadAndFinish(new java.io.ByteArrayInputStream(buffer, 0, read), read);
             uploaded += read;
-            progress.report(name, BackupPhase.UPLOADING, "Uploading to Dropbox", uploaded, size);
+            progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADING_TO.with("Dropbox"), uploaded, size);
         }
 
         // The payload divided exactly into chunks, so close the session with an empty commit.
@@ -186,7 +187,7 @@ public class DropboxStorageProvider implements StorageProvider {
                 .build();
         FileMetadata metadata = client.files().uploadSessionFinish(cursor, commit)
                 .uploadAndFinish(new java.io.ByteArrayInputStream(new byte[0]), 0);
-        progress.report(name, BackupPhase.UPLOADING, "Uploaded to Dropbox", size, size);
+        progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADED_TO.with("Dropbox"), size, size);
         return metadata;
     }
 
@@ -198,7 +199,7 @@ public class DropboxStorageProvider implements StorageProvider {
         }
         try (OutputStream out = Files.newOutputStream(localTarget)) {
             client.files().download(absolutePath(remotePath)).download(out);
-            progress.report(name, BackupPhase.PREPARING, "Downloaded from Dropbox");
+            progress.report(name, BackupPhase.PREPARING, ProgressStep.DOWNLOADED_FROM.with("Dropbox"));
         } catch (DownloadErrorException e) {
             if (e.errorValue.isPath() && isNotFound(e.errorValue.getPathValue())) {
                 throw new FileNotFoundException("Dropbox has nothing at " + absolutePath(remotePath));

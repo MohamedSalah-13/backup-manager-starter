@@ -5,6 +5,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.BackupSource;
 import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
@@ -94,7 +95,7 @@ public class DerbyBackupSource implements BackupSource {
         Path stagingRoot = Files.createDirectories(
                 ctx.getWorkDir().resolve("derby-backup-" + System.nanoTime()));
         try {
-            ctx.report(BackupPhase.DUMPING, "Running the Derby online backup");
+            ctx.report(BackupPhase.DUMPING, ProgressStep.DERBY_BACKUP.with());
             try (Connection connection = open();
                  CallableStatement call = connection.prepareCall(
                          "CALL SYSCS_UTIL.SYSCS_BACKUP_DATABASE(?)")) {
@@ -112,7 +113,7 @@ public class DerbyBackupSource implements BackupSource {
                         "The Derby backup procedure produced nothing under " + stagingRoot, null);
             }
 
-            ctx.report(BackupPhase.DUMPING, "Packing the Derby backup");
+            ctx.report(BackupPhase.DUMPING, ProgressStep.DERBY_PACKING.with());
             long[] counters = archiveDirectory(produced, out);
             ctx.putAttribute("derbyFiles", String.valueOf(counters[0]));
             ctx.putAttribute("derbyBytes", String.valueOf(counters[1]));

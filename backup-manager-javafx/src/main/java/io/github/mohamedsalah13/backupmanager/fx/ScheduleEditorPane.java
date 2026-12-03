@@ -7,25 +7,27 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
+import javafx.geometry.NodeOrientation;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.RadioButton;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
-import javafx.scene.control.RadioButton;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
+import javafx.util.StringConverter;
 
 import java.time.DayOfWeek;
 import java.time.Duration;
-import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.Locale;
+import java.util.function.Function;
 
 /**
  * Editor for a backup schedule, with a live preview of the next five fire times.
@@ -38,37 +40,47 @@ import java.util.Locale;
  * <p>Below the schedule, a check box makes up a run missed while the application was closed
  * (see {@link Schedule#catchUpIfMissed(boolean)}). It starts as the initial schedule has it,
  * and keeps that schedule's catch-up delay.
+ *
+ * <p>The pane is in the language of its {@link BackupMessages}, laid out right to left for a
+ * language written that way. The cron expression and the time of day stay left to right, as
+ * they are written.
  */
 public class ScheduleEditorPane extends VBox {
 
-    private static final DateTimeFormatter PREVIEW_FORMAT =
-            DateTimeFormatter.ofPattern("EEE yyyy-MM-dd HH:mm:ss");
-
+    private final BackupMessages messages;
     private final ObjectProperty<Schedule> schedule = new SimpleObjectProperty<>(Schedule.manual());
 
     private final ToggleGroup modeGroup = new ToggleGroup();
-    private final RadioButton manualMode = new RadioButton("Manual only");
-    private final RadioButton dailyMode = new RadioButton("Daily");
-    private final RadioButton weeklyMode = new RadioButton("Weekly");
-    private final RadioButton intervalMode = new RadioButton("Every");
-    private final RadioButton cronMode = new RadioButton("Cron expression");
+    private final RadioButton manualMode = new RadioButton();
+    private final RadioButton dailyMode = new RadioButton();
+    private final RadioButton weeklyMode = new RadioButton();
+    private final RadioButton intervalMode = new RadioButton();
+    private final RadioButton cronMode = new RadioButton();
 
     private final Spinner<Integer> hourSpinner = new Spinner<>(0, 23, 2);
     private final Spinner<Integer> minuteSpinner = new Spinner<>(0, 59, 30);
     private final ComboBox<DayOfWeek> daySelector = new ComboBox<>();
     private final Spinner<Integer> intervalSpinner = new Spinner<>(1, 720, 60);
-    private final ComboBox<String> intervalUnit = new ComboBox<>();
+    private final ComboBox<ChronoUnit> intervalUnit = new ComboBox<>();
     private final TextField cronField = new TextField("0 0 2 * * *");
     private final Label cronError = new Label();
     private final ListView<String> preview = new ListView<>();
-    private final CheckBox catchUp = new CheckBox("Make up a run missed while the application was closed");
+    private final CheckBox catchUp = new CheckBox();
     private Duration catchUpDelay = Schedule.DEFAULT_CATCH_UP_DELAY;
 
+    /** An editor for a manual schedule, in the machine's language. */
     public ScheduleEditorPane() {
         this(Schedule.manual());
     }
 
+    /** An editor in the machine's language; see {@link BackupMessages#forDefaultLocale()}. */
     public ScheduleEditorPane(Schedule initial) {
+        this(initial, BackupMessages.forDefaultLocale());
+    }
+
+    public ScheduleEditorPane(Schedule initial, BackupMessages messages) {
+        this.messages = messages;
+        messages.orient(this);
         setSpacing(10);
         setPadding(new Insets(12));
 
@@ -79,25 +91,23 @@ public class ScheduleEditorPane extends VBox {
     }
 
     private void buildControls() {
+        manualMode.setText(messages.text("schedule.manual"));
+        dailyMode.setText(messages.text("schedule.daily"));
+        weeklyMode.setText(messages.text("schedule.weekly"));
+        intervalMode.setText(messages.text("schedule.every"));
+        cronMode.setText(messages.text("schedule.cron"));
         List.of(manualMode, dailyMode, weeklyMode, intervalMode, cronMode)
                 .forEach(button -> button.setToggleGroup(modeGroup));
 
         daySelector.setItems(FXCollections.observableArrayList(DayOfWeek.values()));
         daySelector.setValue(DayOfWeek.SUNDAY);
-        daySelector.setConverter(new javafx.util.StringConverter<>() {
-            @Override
-            public String toString(DayOfWeek day) {
-                return day == null ? "" : day.getDisplayName(TextStyle.FULL, Locale.getDefault());
-            }
+        daySelector.setConverter(converter(
+                day -> day.getDisplayName(TextStyle.FULL, messages.getLocale())));
 
-            @Override
-            public DayOfWeek fromString(String value) {
-                return null;
-            }
-        });
-
-        intervalUnit.setItems(FXCollections.observableArrayList("minutes", "hours", "days"));
-        intervalUnit.setValue("hours");
+        intervalUnit.setItems(FXCollections.observableArrayList(
+                ChronoUnit.MINUTES, ChronoUnit.HOURS, ChronoUnit.DAYS));
+        intervalUnit.setValue(ChronoUnit.HOURS);
+        intervalUnit.setConverter(converter(unit -> messages.text("schedule.unit." + unit.name())));
 
         hourSpinner.setEditable(true);
         minuteSpinner.setEditable(true);
@@ -106,9 +116,15 @@ public class ScheduleEditorPane extends VBox {
         minuteSpinner.setPrefWidth(80);
         intervalSpinner.setPrefWidth(90);
 
-        cronField.setPromptText("second minute hour day-of-month month day-of-week");
+        cronField.setPromptText(messages.text("schedule.cronPrompt"));
+        // Fields and digits read left to right; laid out the other way, "0 30 2" would show as "2 30 0".
+        cronField.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT);
         cronError.setStyle("-fx-text-fill: #cf222e;");
         cronError.setWrapText(true);
+
+        // The time of day as it is written, hours then minutes, in either direction.
+        HBox timeOfDay = new HBox(6, hourSpinner, new Label(":"), minuteSpinner);
+        timeOfDay.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT);
 
         GridPane grid = new GridPane();
         grid.setHgap(8);
@@ -117,10 +133,10 @@ public class ScheduleEditorPane extends VBox {
         grid.add(manualMode, 0, 0, 3, 1);
 
         grid.add(dailyMode, 0, 1);
-        grid.add(new HBox(6, new Label("at"), hourSpinner, new Label(":"), minuteSpinner), 1, 1, 2, 1);
+        grid.add(new HBox(6, new Label(messages.text("schedule.at")), timeOfDay), 1, 1, 2, 1);
 
         grid.add(weeklyMode, 0, 2);
-        grid.add(new HBox(6, new Label("on"), daySelector), 1, 2, 2, 1);
+        grid.add(new HBox(6, new Label(messages.text("schedule.on")), daySelector), 1, 2, 2, 1);
 
         grid.add(intervalMode, 0, 3);
         grid.add(new HBox(6, intervalSpinner, intervalUnit), 1, 3, 2, 1);
@@ -130,16 +146,31 @@ public class ScheduleEditorPane extends VBox {
         grid.add(cronError, 1, 5, 2, 1);
 
         preview.setPrefHeight(140);
-        preview.setPlaceholder(new Label("This schedule never fires on its own."));
+        preview.setPlaceholder(new Label(messages.text("schedule.neverFires")));
 
+        catchUp.setText(messages.text("schedule.catchUp"));
         catchUp.setWrapText(true);
 
         getChildren().addAll(
-                new Label("When should this backup run?"),
+                new Label(messages.text("schedule.question")),
                 grid,
                 catchUp,
-                new Label("Next runs:"),
+                new Label(messages.text("schedule.nextRuns")),
                 preview);
+    }
+
+    private static <T> StringConverter<T> converter(Function<T, String> toText) {
+        return new StringConverter<>() {
+            @Override
+            public String toString(T value) {
+                return value == null ? "" : toText.apply(value);
+            }
+
+            @Override
+            public T fromString(String text) {
+                return null;
+            }
+        };
     }
 
     private void applyInitial(Schedule initial) {
@@ -155,13 +186,13 @@ public class ScheduleEditorPane extends VBox {
             intervalMode.setSelected(true);
             Duration interval = initial.getInterval();
             if (interval.toDays() > 0 && interval.toHoursPart() == 0) {
-                intervalUnit.setValue("days");
+                intervalUnit.setValue(ChronoUnit.DAYS);
                 intervalSpinner.getValueFactory().setValue((int) interval.toDays());
             } else if (interval.toHours() > 0 && interval.toMinutesPart() == 0) {
-                intervalUnit.setValue("hours");
+                intervalUnit.setValue(ChronoUnit.HOURS);
                 intervalSpinner.getValueFactory().setValue((int) interval.toHours());
             } else {
-                intervalUnit.setValue("minutes");
+                intervalUnit.setValue(ChronoUnit.MINUTES);
                 intervalSpinner.getValueFactory().setValue((int) Math.max(1, interval.toMinutes()));
             }
             return;
@@ -219,7 +250,7 @@ public class ScheduleEditorPane extends VBox {
                 String expression = cronField.getText();
                 if (!CronExpression.isValid(expression)) {
                     // Keep the previous valid schedule while the user is mid-typing.
-                    cronError.setText("Not a valid cron expression yet");
+                    cronError.setText(messages.text("schedule.cronInvalid"));
                     preview.getItems().clear();
                     return;
                 }
@@ -241,12 +272,7 @@ public class ScheduleEditorPane extends VBox {
     }
 
     private Duration intervalDuration() {
-        int amount = intervalSpinner.getValue();
-        return switch (intervalUnit.getValue()) {
-            case "minutes" -> Duration.ofMinutes(amount);
-            case "days" -> Duration.ofDays(amount);
-            default -> Duration.ofHours(amount);
-        };
+        return Duration.of(intervalSpinner.getValue(), intervalUnit.getValue());
     }
 
     private void updatePreview(Schedule value) {
@@ -255,7 +281,7 @@ public class ScheduleEditorPane extends VBox {
             return;
         }
         List<String> upcoming = BackupScheduler.preview(value, 5).stream()
-                .map(PREVIEW_FORMAT::format)
+                .map(messages::longDateTime)
                 .toList();
         preview.getItems().setAll(upcoming);
     }

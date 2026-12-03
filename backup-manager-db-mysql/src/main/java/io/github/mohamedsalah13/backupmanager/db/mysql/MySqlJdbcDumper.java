@@ -2,6 +2,7 @@ package io.github.mohamedsalah13.backupmanager.db.mysql;
 
 import io.github.mohamedsalah13.backupmanager.core.api.BackupContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -139,7 +140,7 @@ class MySqlJdbcDumper {
             ctx.checkCancelled();
             index++;
             ctx.report(BackupPhase.DUMPING,
-                    "Exporting table " + table + " (" + index + " of " + tables.size() + ")",
+                    ProgressStep.EXPORTING_TABLE.with(table, index, tables.size()),
                     index, tables.size());
             dumpTable(connection, out, table);
         }

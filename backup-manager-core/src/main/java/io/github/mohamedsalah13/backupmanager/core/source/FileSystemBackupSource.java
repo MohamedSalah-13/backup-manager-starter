@@ -7,6 +7,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
@@ -399,7 +400,7 @@ public class FileSystemBackupSource implements BackupSource {
                 archiveFile(tar, file, entryName, attrs, tally);
                 if (tally.files != before && tally.files % 200 == 0) {
                     ctx.report(BackupPhase.DUMPING,
-                            "Archived " + tally.files + " files", tally.bytes, -1);
+                            ProgressStep.ARCHIVED_FILES.with(tally.files), tally.bytes, -1);
                 }
                 return FileVisitResult.CONTINUE;
             }
@@ -472,7 +473,7 @@ public class FileSystemBackupSource implements BackupSource {
             }
             files++;
             if (files % 200 == 0) {
-                ctx.report(BackupPhase.PREPARING, "Restored " + files + " files", bytes, -1);
+                ctx.report(BackupPhase.PREPARING, ProgressStep.RESTORED_FILES.with(files), bytes, -1);
             }
         }
         log.info("Restored {} files ({} bytes) into {}", files, bytes, target);

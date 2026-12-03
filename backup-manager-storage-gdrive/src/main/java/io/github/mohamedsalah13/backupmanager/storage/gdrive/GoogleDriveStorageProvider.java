@@ -4,6 +4,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
 import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
 import com.google.api.client.http.FileContent;
 import com.google.api.client.http.HttpRequestInitializer;
@@ -115,7 +116,7 @@ public class GoogleDriveStorageProvider implements StorageProvider {
         String fileName = split[1];
 
         long size = Files.size(localFile);
-        progress.report(name, BackupPhase.UPLOADING, "Uploading to Google Drive", 0, size);
+        progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADING_TO.with("Google Drive"), 0, size);
 
         File metadata = new File();
         metadata.setName(fileName);
@@ -137,7 +138,7 @@ public class GoogleDriveStorageProvider implements StorageProvider {
                     .setFields("id,name,size").execute();
         }
 
-        progress.report(name, BackupPhase.UPLOADING, "Uploaded to Google Drive", size, size);
+        progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADED_TO.with("Google Drive"), size, size);
         log.info("Uploaded {} to Google Drive as {}", remotePath, uploaded.getId());
         // The id is returned as the canonical path: names can change, ids cannot.
         return uploaded.getId();
@@ -153,7 +154,7 @@ public class GoogleDriveStorageProvider implements StorageProvider {
         try (OutputStream out = Files.newOutputStream(localTarget)) {
             drive.files().get(fileId).executeMediaAndDownloadTo(out);
         }
-        progress.report(name, BackupPhase.PREPARING, "Downloaded from Google Drive");
+        progress.report(name, BackupPhase.PREPARING, ProgressStep.DOWNLOADED_FROM.with("Google Drive"));
     }
 
     @Override

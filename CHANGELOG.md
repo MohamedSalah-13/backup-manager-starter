@@ -25,6 +25,29 @@ All notable changes to this project are recorded here. The format follows
   ([#16](https://github.com/MohamedSalah-13/backup-manager-starter/issues/16)).
 - The scheduler books runs against the clock given to `BackupManager.Builder.clock`, and
   `BackupEngine.run` accepts a time limit for one run.
+- **The JavaFX panes in Arabic, right to left.** `FxBackupService`, `BackupHistoryPane`,
+  `BackupDashboardPane` and `ScheduleEditorPane` take a `BackupMessages`, which holds their texts
+  in one language and lays them out right to left for a language written that way. English and
+  Arabic ship with the library; a language it does not ship is English. An application can reword
+  any text, or add a language, with a `ResourceBundle` of its own. The cron expression and the
+  time of day stay left to right
+  ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
+- **Progress that a user interface can translate.** Every update the library sends carries a
+  `ProgressStep` and its arguments as `BackupProgress.message()`, beside the English `detail`,
+  which is unchanged. `ProgressCallback`, `BackupContext` and `RestoreContext` take a
+  `ProgressMessage` in new `report` methods; the ones taking text remain, for sources and
+  destinations outside the library
+  ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
+
+### Changed
+
+- The JavaFX panes follow the machine's language (`Locale.getDefault()`), so on an Arabic system
+  they are now in Arabic. Pass `BackupMessages.forLocale(Locale.ENGLISH)` to keep them in English.
+- The panes format dates, sizes and counts for their locale, with its digits, instead of
+  `yyyy-MM-dd HH:mm:ss` and English units. The date, size and duration columns of the history
+  sort by value; sorting the size as text put 10 KB after 2 MB.
+- `BackupProgress` has a sixth component, `message`. Its five-argument constructor and its
+  factories remain, but a record pattern that lists five components no longer compiles.
 
 ### Fixed
 

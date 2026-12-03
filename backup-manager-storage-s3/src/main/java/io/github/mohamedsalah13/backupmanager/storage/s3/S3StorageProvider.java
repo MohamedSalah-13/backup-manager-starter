@@ -4,6 +4,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
 import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
@@ -174,7 +175,7 @@ public class S3StorageProvider implements StorageProvider {
         }
         try {
             client.putObject(request.build(), RequestBody.fromFile(localFile));
-            progress.report(name, BackupPhase.UPLOADING, "Uploaded to S3", size, size);
+            progress.report(name, BackupPhase.UPLOADING, ProgressStep.UPLOADED_TO.with("S3"), size, size);
         } catch (S3Exception e) {
             throw new IOException("S3 upload of " + key + " failed: " + e.getMessage(), e);
         }
@@ -226,7 +227,7 @@ public class S3StorageProvider implements StorageProvider {
 
                 uploaded += filled;
                 progress.report(name, BackupPhase.UPLOADING,
-                        "Uploading part " + partNumber + " to S3", uploaded, size);
+                        ProgressStep.UPLOADING_PART.with(partNumber, "S3"), uploaded, size);
                 partNumber++;
             }
 
@@ -274,7 +275,7 @@ public class S3StorageProvider implements StorageProvider {
                 while ((n = response.read(buffer)) != -1) {
                     out.write(buffer, 0, n);
                     read += n;
-                    progress.report(name, BackupPhase.PREPARING, "Downloading from S3", read, total);
+                    progress.report(name, BackupPhase.PREPARING, ProgressStep.DOWNLOADING_FROM.with("S3"), read, total);
                 }
             }
         } catch (NoSuchKeyException e) {

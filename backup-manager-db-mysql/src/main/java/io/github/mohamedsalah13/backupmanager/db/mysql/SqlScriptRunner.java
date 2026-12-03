@@ -2,6 +2,7 @@ package io.github.mohamedsalah13.backupmanager.db.mysql;
 
 import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -209,7 +210,7 @@ class SqlScriptRunner {
             statement.execute(trimmed);
             executed++;
             if (executed % 500 == 0) {
-                ctx.report(BackupPhase.PREPARING, "Executed " + executed + " statements");
+                ctx.report(BackupPhase.PREPARING, ProgressStep.EXECUTED_STATEMENTS.with(executed));
             }
         } catch (SQLException e) {
             failed++;

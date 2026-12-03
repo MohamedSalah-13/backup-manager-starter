@@ -23,6 +23,14 @@ cd examples/desktop-javafx && mvn javafx:run
 
 كل شيء يُكتب تحت `examples/desktop-javafx/demo-data/` — احذف المجلد لتصفير المثال.
 
+الشاشات بلغة الجهاز. لتراها بالعربية ومن اليمين إلى اليسار على أي جهاز:
+
+```bash
+cd examples/desktop-javafx && mvn javafx:run -Djavafx.args="--lang=ar"
+```
+
+أزرار المثال نفسه في الشريط العلوي تبقى بالإنجليزية.
+
 **جرّب هذا:** لاحظ عدد العملاء في الشريط العلوي ← اضغط "Back up now" في تبويب History ←
 أضف عملاء ← استعِد النسخة ← اضغط Refresh. العدد يرجع كما كان.
 

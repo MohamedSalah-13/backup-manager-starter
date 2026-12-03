@@ -4,6 +4,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
 import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.util.CountingOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -103,7 +104,7 @@ public class LocalStorageProvider implements StorageProvider {
                  OutputStream raw = Files.newOutputStream(partial);
                  CountingOutputStream out = new CountingOutputStream(raw,
                          written -> progress.report(name, BackupPhase.UPLOADING,
-                                 "Copying to " + name, written, total))) {
+                                 ProgressStep.COPYING_TO.with(name), written, total))) {
                 in.transferTo(out);
                 out.flush();
             }
@@ -137,7 +138,7 @@ public class LocalStorageProvider implements StorageProvider {
              OutputStream raw = Files.newOutputStream(localTarget);
              CountingOutputStream out = new CountingOutputStream(raw,
                      read -> progress.report(name, BackupPhase.PREPARING,
-                             "Downloading from " + name, read, total))) {
+                             ProgressStep.DOWNLOADING_FROM.with(name), read, total))) {
             in.transferTo(out);
         }
     }

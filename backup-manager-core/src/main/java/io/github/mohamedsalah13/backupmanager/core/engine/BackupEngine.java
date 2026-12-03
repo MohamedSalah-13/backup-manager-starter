@@ -12,6 +12,8 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressMessage;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.model.StoredLocation;
 import io.github.mohamedsalah13.backupmanager.core.retention.ChainGuard;
 import io.github.mohamedsalah13.backupmanager.core.util.Checksums;
@@ -123,7 +125,7 @@ public class BackupEngine {
             if (attempt > 1) {
                 log.info("Retrying the dump of job '{}' (attempt {} of {})", job.getName(), attempt, attempts);
                 progress.report(job.getName(), BackupPhase.PREPARING,
-                        "Retrying the dump (attempt " + attempt + " of " + attempts + ")");
+                        ProgressStep.RETRYING_DUMP.with(attempt, attempts));
                 if (!sleepBetweenRetries(job, cancelled)) {
                     return finishStopped(job, record, progress, watchdog);
                 }
@@ -140,7 +142,7 @@ public class BackupEngine {
                 record.setBaseRecordId(null);
                 BackupType type = requested;
 
-                progress.report(job.getName(), BackupPhase.PREPARING, "Validating source and destinations");
+                progress.report(job.getName(), BackupPhase.PREPARING, ProgressStep.VALIDATING.with());
                 BackupSource source = job.getSource();
                 source.validate();
                 initDestinations(job);
@@ -177,7 +179,8 @@ public class BackupEngine {
                 Path staging = workDir.resolve(artifactName);
 
                 // --- dump -> compress -> encrypt -> digest -> staging file ---
-                progress.report(job.getName(), BackupPhase.DUMPING, "Reading " + source.describe());
+                progress.report(job.getName(), BackupPhase.DUMPING,
+                        ProgressStep.READING_SOURCE.with(source.describe()));
                 long rawBytes;
                 watchdog.enterGuarded();
                 try {
@@ -211,7 +214,8 @@ public class BackupEngine {
                     applyStatus(job, record);
 
                     if (record.getStatus().isRestorable() && job.isVerifyAfterStore()) {
-                        progress.report(job.getName(), BackupPhase.VERIFYING, "Verifying stored copies");
+                        progress.report(job.getName(), BackupPhase.VERIFYING,
+                                ProgressStep.VERIFYING_COPIES.with());
                         verifyStoredCopies(job, record, workDir, progress);
                         // Verification may have invalidated copies; recompute the status.
                         applyStatus(job, record);
@@ -229,12 +233,13 @@ public class BackupEngine {
 
                 if (record.getStatus().isRestorable()) {
                     publishManifests(job, record, workDir);
-                    progress.report(job.getName(), BackupPhase.APPLYING_RETENTION, "Applying retention policy");
+                    progress.report(job.getName(), BackupPhase.APPLYING_RETENTION,
+                            ProgressStep.APPLYING_RETENTION.with());
                     applyRetention(job);
-                    progress.report(job.getName(), BackupPhase.DONE, "Backup complete");
+                    progress.report(job.getName(), BackupPhase.DONE, ProgressStep.BACKUP_COMPLETE.with());
                     listeners.onCompleted(record);
                 } else {
-                    progress.report(job.getName(), BackupPhase.FAILED, "Backup failed");
+                    progress.report(job.getName(), BackupPhase.FAILED, ProgressStep.BACKUP_FAILED.with());
                     listeners.onFailed(record, new BackupException(
                             record.getErrorMessage() != null ? record.getErrorMessage() : "Backup failed"));
                 }
@@ -310,7 +315,8 @@ public class BackupEngine {
             OutputStream compressed = job.getCompressor().compress(encrypted);
             CountingOutputStream counting = new CountingOutputStream(compressed,
                     written -> progress.report(job.getName(), BackupPhase.DUMPING,
-                            "Read " + FileNames.humanSize(written), written, source.estimateSize()));
+                            ProgressStep.READ.with(ProgressMessage.size(written)),
+                            written, source.estimateSize()));
 
             watchdog.watch(ctx);
             try {
@@ -365,8 +371,8 @@ public class BackupEngine {
                     break rounds;
                 }
                 progress.report(job.getName(), BackupPhase.UPLOADING, round == 1
-                        ? "Storing on " + destination.name()
-                        : "Storing on " + destination.name() + " (attempt " + round + " of " + rounds + ")");
+                        ? ProgressStep.STORING.with(destination.name())
+                        : ProgressStep.STORING_AGAIN.with(destination.name(), round, rounds));
                 try {
                     String path = destination.store(staging, remotePath, progress);
                     stored.put(destination, StoredLocation.success(
@@ -648,7 +654,7 @@ public class BackupEngine {
         record.setFinishedAt(clock.instant());
         record.setErrorMessage(message);
         saveQuietly(record);
-        progress.report(job.getName(), BackupPhase.FAILED, message);
+        progress.report(job.getName(), BackupPhase.FAILED, ProgressStep.FAILURE.with(message));
         listeners.onFailed(record, new BackupException(message, null, job.getName()));
         return record;
     }
@@ -660,7 +666,7 @@ public class BackupEngine {
         record.setFinishedAt(clock.instant());
         record.setErrorMessage(rootMessage(e));
         saveQuietly(record);
-        progress.report(job.getName(), BackupPhase.FAILED, rootMessage(e));
+        progress.report(job.getName(), BackupPhase.FAILED, ProgressStep.FAILURE.with(rootMessage(e)));
         listeners.onFailed(record, e);
         return record;
     }
