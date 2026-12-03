@@ -148,6 +148,48 @@ public final class AesGcmEncryptor implements Encryptor {
         return key;
     }
 
+    /**
+     * What an artifact's header says about how it was encrypted, read without a key: whether it
+     * needs a password or a raw key, and its format, iteration count and chunk size. Nothing
+     * here is authenticated until a key opens the first chunk.
+     *
+     * @param iterations the PBKDF2 iteration count, or 0 for a raw key
+     */
+    public record Header(int formatVersion, boolean passwordBased, int iterations, int chunkSize) {
+    }
+
+    /**
+     * Reads the header at the start of {@code in}, without a key. Empty when the bytes do not
+     * start with this library's marker, so the artifact is not encrypted by it.
+     *
+     * @throws BackupException.Crypto when the marker is there but the header is corrupt or
+     *         newer than this build
+     */
+    public static java.util.Optional<Header> readHeader(InputStream in) throws IOException {
+        DataInputStream data = new DataInputStream(in);
+        byte[] magic = data.readNBytes(MAGIC.length);
+        if (!Arrays.equals(magic, MAGIC)) {
+            return java.util.Optional.empty();
+        }
+        byte version = data.readByte();
+        if (version != FORMAT_1 && version != FORMAT_2) {
+            throw new BackupException.Crypto(
+                    "Unsupported encryption format version " + version + "; this build reads "
+                            + FORMAT_1 + " and " + FORMAT_2, null);
+        }
+        byte kdfId = data.readByte();
+        if (kdfId != KDF_PBKDF2_SHA256 && kdfId != KDF_RAW) {
+            throw new BackupException.Crypto(
+                    "Artifact declares an unknown key derivation (" + kdfId + "); it is corrupt", null);
+        }
+        int storedIterations = data.readInt();
+        data.skipNBytes(data.readUnsignedByte());
+        data.skipNBytes(NONCE_PREFIX_BYTES);
+        int storedChunkSize = data.readInt();
+        return java.util.Optional.of(new Header(version, kdfId == KDF_PBKDF2_SHA256,
+                kdfId == KDF_PBKDF2_SHA256 ? storedIterations : 0, storedChunkSize));
+    }
+
     private static void validateChunkSize(int chunkSize) {
         if (chunkSize < 4096 || chunkSize > MAX_CHUNK_SIZE) {
             throw new BackupException.Configuration(

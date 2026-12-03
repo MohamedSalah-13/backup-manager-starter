@@ -69,6 +69,20 @@ All notable changes to this project are recorded here. The format follows
   place a restore test may really restore into. `BackupCatalog.update(id, change)` changes a
   stored record only if it is still there; the default reads then saves, and both built-in
   catalogs do it as one step, so a backup deleted by retention during its test stays deleted.
+- **A standalone restore tool.** The module `backup-manager-cli` builds
+  `backup-manager-cli-<version>-all.jar`, which restores a backup from its file, the manifest
+  beside it and the password, on a machine that has neither the application nor its catalog.
+  `inspect` says what a backup is without a password; `verify` checks the checksum and decodes
+  it to the end; `extract` writes the `.sql`, `.tar`, `.db` or `.zip` inside; `restore` puts it
+  back into a folder, a SQLite file, or an H2, MySQL or MariaDB database named by its JDBC URL,
+  replaying an incremental backup's chain from the manifests in its folder. A target that holds
+  data is refused without `--replace`. Passwords come from an environment variable or a prompt
+  that does not echo, and the tool refuses them as arguments. A backup without its manifest is
+  read from its name and first bytes
+  ([#18](https://github.com/MohamedSalah-13/backup-manager-starter/issues/18)).
+- `AesGcmEncryptor.readHeader(in)` reads how an artifact was encrypted (format, a password and
+  its iteration count or a raw key, chunk size) without a key, and is empty for a file this
+  library did not encrypt.
 
 ### Changed
 

@@ -1,17 +1,17 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-03
-- **Commit:** 84a723e (feat/23-scheduled-restore-test, with #23 on top, not yet committed)
-- **Summary:** 21 done · 0 in progress · 7 remaining
+- **Commit:** 3ec2f2d (feat/18-standalone-restore-tool, with #18 on top)
+- **Summary:** 22 done · 0 in progress · 7 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
 are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
-#15 to #17. Phase 4 is under way: #16, #15 and #17 are merged, #23 is done on its branch, and
-#18 and #19 are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
-0.4.0-SNAPSHOT, and none of #15, #16, #17 or #23 is in a release yet. Publishing to Maven
-Central is a goal of its own. A full local build of this branch on Windows passed: 402 tests,
-38 of them skipped, without the 7 S3 tests; the MySQL, MariaDB and S3 tests need Docker,
-which CI on Ubuntu has.
+#15 to #17 and #23. Phase 4 is under way: #16, #15, #17 and #23 are merged, #18 is done on its
+branch, and #19 is open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
+0.4.0-SNAPSHOT, and none of #15, #16, #17, #23 or #18 is in a release yet. Publishing to Maven
+Central is a goal of its own. A full local build of this branch on Windows passed: 424 tests,
+39 of them skipped, without the 7 S3 tests and before #51 was merged into it; the MySQL, MariaDB
+and S3 tests need Docker, which CI on Ubuntu has.
 
 ## Done
 
@@ -71,12 +71,20 @@ which CI on Ubuntu has.
   against Telegram, Slack or a real mail provider — `backup-manager-notify/`,
   `spring/notify/BackupNotificationAutoConfiguration.java`, #17
 
+### Tools
+- [x] A standalone restore tool, `backup-manager-cli`: `inspect`, `verify`, `extract` and
+  `restore` from the backup file, its manifest and the password alone, through the library's own
+  `RestoreEngine`; incremental chains from the manifests in one folder; a backup without its
+  manifest read from its name and header; passwords from the environment or a prompt, never
+  from an argument. Reads local files only, not S3, Drive or Dropbox — `backup-manager-cli/`,
+  `AesGcmEncryptor.readHeader`, #18
+
 ### Security
 - [x] Passwords never on a command line; the options file is owner-only on Windows and its
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 409 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 432 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -96,13 +104,19 @@ Release:
   sections Central requires (the root `pom.xml` has a licence but neither of these)
 
 Phase 4 of #24, for the end user:
-- [ ] Standalone restore tool: the backup file and the password only — #18
 - [ ] JavaFX settings screen: destination, encryption, connection test — #19
 
 Phase 5 of #24, reach:
 - [ ] Google Drive with the user's own sign-in (OAuth), not only a service account — #20
 - [ ] PostgreSQL source — #21
 - [ ] SFTP / FTP destination — #22
+
+Bug found while testing #18, with no issue yet:
+- [ ] Restoring an incremental or differential chain of file backups brings back a file changed
+  after the full backup with its old content: only the first link may replace existing files
+  (`RestoreEngine.run`, `i == 0 && opts.isReplaceExisting()`), and `FileSystemBackupSource.restore`
+  keeps a file that exists, including one the earlier link just wrote. The library's chain tests
+  check only files added later — `BackupManagerIntegrationTest.restoringAnIncrementalReplaysTheWholeChain`
 
 Known limitation with no issue:
 - [ ] Restores have no timeout; `cancel(job)` stops one only between the backups of a chain —
@@ -140,3 +154,9 @@ Known limitation with no issue:
   branch: scheduled restore tests, read or into a scratch database, with the result on the
   record, in Actuator, the JavaFX history and the notifications; H2 no longer ignores a restore
   target, and an H2 ZIP backup can be tested. 409 tests (402 here). 7 remaining; open questions unchanged.
+- 2026-12-03 (3ec2f2d, feat/18-standalone-restore-tool): #23 merged (#50), and the JavaFX
+  history fix merged as #51. #18 done on its branch: the module `backup-manager-cli`, a
+  standalone tool that inspects, verifies, extracts and restores a backup from its file and
+  password alone. Testing it found that an incremental chain of file backups restores a file
+  changed after the full backup with its old content: added to Remaining. 432 tests (424 here).
+  7 remaining; open questions unchanged.

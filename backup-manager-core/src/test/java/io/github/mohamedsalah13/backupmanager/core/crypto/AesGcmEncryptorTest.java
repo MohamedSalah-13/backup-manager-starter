@@ -294,6 +294,32 @@ class AesGcmEncryptorTest {
         return text.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    @Test
+    void theHeaderSaysHowAnArtifactWasEncryptedWithoutAKey() throws Exception {
+        byte[] sealedWithPassword = encrypt(AesGcmEncryptor.withPassword("pw"), new byte[10]);
+        assertThat(AesGcmEncryptor.readHeader(new ByteArrayInputStream(sealedWithPassword))).hasValue(
+                new AesGcmEncryptor.Header(2, true, AesGcmEncryptor.DEFAULT_ITERATIONS, 1024 * 1024));
+
+        byte[] sealedWithKey = encrypt(AesGcmEncryptor.withKey(AesGcmEncryptor.generateKey()), new byte[10]);
+        assertThat(AesGcmEncryptor.readHeader(new ByteArrayInputStream(sealedWithKey))).hasValue(
+                new AesGcmEncryptor.Header(2, false, 0, 1024 * 1024));
+
+        // Written by 0.1.0.
+        assertThat(AesGcmEncryptor.readHeader(new ByteArrayInputStream(fixture("v1-password.b64"))))
+                .get().extracting(AesGcmEncryptor.Header::formatVersion, AesGcmEncryptor.Header::passwordBased)
+                .containsExactly(1, true);
+
+        assertThat(AesGcmEncryptor.readHeader(new ByteArrayInputStream("plain text".getBytes(StandardCharsets.UTF_8))))
+                .isEmpty();
+        assertThat(AesGcmEncryptor.readHeader(new ByteArrayInputStream(new byte[0]))).isEmpty();
+
+        byte[] newerFormat = sealedWithPassword.clone();
+        newerFormat[5] = 9;
+        assertThatThrownBy(() -> AesGcmEncryptor.readHeader(new ByteArrayInputStream(newerFormat)))
+                .isInstanceOf(BackupException.Crypto.class)
+                .hasMessageContaining("version 9");
+    }
+
     private static byte[] fixture(String name) throws IOException {
         try (InputStream in = AesGcmEncryptorTest.class.getResourceAsStream("/crypto/" + name)) {
             assertThat(in).as(name).isNotNull();

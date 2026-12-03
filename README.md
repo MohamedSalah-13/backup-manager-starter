@@ -63,6 +63,8 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
   a throwaway database (MySQL, MariaDB, H2) that is dropped afterwards, and the result is kept on
   the backup
 - The catalog can be rebuilt from a destination alone, after the machine that held it is lost
+- A standalone tool, `backup-manager-cli`, inspects, verifies, extracts or restores a backup from
+  its file and its password alone, on a machine with neither the application nor its catalog
 
 **Notifications**
 - Told when a backup fails, is stored only in part, works again after failing, has not
@@ -144,6 +146,7 @@ Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
 | `backup-manager-notify` | Notifications: webhook, Telegram, SMTP mail | None (the JDK) |
 | `backup-manager-spring-boot-starter` | Auto-configuration + `application.yml` + Actuator | Spring Boot |
 | `backup-manager-javafx` | Ready-made screens | JavaFX (`provided`) |
+| `backup-manager-cli` | Standalone restore tool, run with `java -jar` | The SQLite, H2 and MySQL drivers, inside its `-all` jar |
 
 Take the core, add what you need. Nothing else is forced on you.
 
@@ -838,7 +841,7 @@ readable.
 
 ## Tests
 
-409 tests, including:
+432 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -892,12 +895,17 @@ readable.
   MySQL, MariaDB and H2 database that is dropped however the test ends while the live one is left
   alone, a backup deleted by retention during its test staying deleted, a backup taken while a
   test runs, and a missed test caught up from the catalog
+- The standalone tool on backups the library made, with no catalog: verified and restored with
+  the password from the environment or typed at a prompt, a wrong password, a changed byte, a raw
+  key, an incremental chain found through its manifests, a backup without its manifest, a target
+  that already holds data refused, a MySQL database restored onto a server that does not have it,
+  and passwords refused on the command line
 
 ```bash
 mvn test
 ```
 
-Thirty-seven of them need a real server: twenty-one MySQL, sixteen MariaDB. They start `mysql:8.4` and
+Thirty-eight of them need a real server: twenty-two MySQL, sixteen MariaDB. They start `mysql:8.4` and
 `mariadb:11.4` in Docker when Docker is running, which takes a few minutes, or use servers you
 already have, and are skipped when there is neither:
 
@@ -951,6 +959,50 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 on a healthy catalog changes nothing. Backups taken before manifests existed have none, so they
 restore only from the original catalog.
 
+**Restoring without the application.** `backup-manager-cli` needs only the backup file, the
+`.manifest.json` beside it and the password. Build it once and keep the jar with the backups:
+the day it is needed, the machine that could build it may be the one that was lost.
+
+```bash
+mvn -pl backup-manager-cli -am package -DskipTests
+```
+
+That writes `backup-manager-cli/target/backup-manager-cli-<version>-all.jar`, which holds the
+SQLite, H2 and MySQL drivers and needs nothing but Java 21:
+
+```bash
+java -jar backup-manager-cli-all.jar inspect orders-20261203-020000.sql.gz.enc
+java -jar backup-manager-cli-all.jar verify  orders-20261203-020000.sql.gz.enc
+java -jar backup-manager-cli-all.jar extract orders-20261203-020000.sql.gz.enc -o orders.sql
+java -jar backup-manager-cli-all.jar restore orders-20261203-020000.sql.gz.enc --to jdbc:mysql://localhost:3306/orders --db-user root
+```
+
+| Command | What it does |
+|---|---|
+| `inspect` | Says what the backup is: job, date, source, type, codec, how it was encrypted, checksum. Needs no password |
+| `verify` | Checks the checksum against the manifest, then decrypts and decompresses to the end, so every encrypted chunk is authenticated |
+| `extract` | Writes the decoded content: a `.sql` script, a `.tar` of files, a SQLite `.db`, or an H2 `.zip` |
+| `restore` | Restores into a target, with every backup an incremental one builds on, oldest first |
+
+What `--to` names depends on what made the backup: a folder for files and Derby, a database file
+for SQLite, a JDBC URL for H2 (`jdbc:h2:file:D:/data/orders`) and for MySQL or MariaDB, with
+`--db-user`. A MySQL database that does not exist is created. A target that already holds data is
+refused unless `--replace` is given.
+
+Passwords are never taken on the command line, where every user of the machine can read them in
+the process list; `--password` is refused. The backup's password comes from `BACKUP_PASSWORD`
+(or the variable `--password-env` names), a raw key from `BACKUP_KEY` in Base64 or from
+`--key-file`, and the database account's password from `BACKUP_DB_PASSWORD`; when the variable is
+not set, the tool asks without echoing.
+
+Without its manifest a backup is still read: the codec from the file name, the encryption from
+its first bytes. There is no checksum to compare then, and `restore` needs `--type` (`files`,
+`sqlite`, `h2`, `derby` or `mysql`). An incremental backup needs every backup of its chain, with
+their manifests, in the same folder. The tool reads local files only: download a backup and its
+manifest from S3, Google Drive or Dropbox with their own tools first. Exit codes are 0 when it
+worked, 1 when the backup could not be read (a wrong password, a damaged file), and 2 when the
+command was given wrongly.
+
 **The work directory** (`storageRoot/work`) needs room for the largest file the biggest job
 produces, and it holds unencrypted data while a job runs. It is cleared when the application
 starts, in case of an earlier crash.
@@ -976,7 +1028,7 @@ These come from a code review and are tracked as issues.
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **Release readiness:** publishing to Maven Central; releases are on JitPack until then.
-2. **End-user product:** a standalone restore tool, a settings screen.
+2. **End-user product:** a settings screen.
 3. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
 
 ## License
@@ -987,6 +1039,7 @@ library, in commercial and closed-source applications too, provided you keep the
 
 The MySQL and MariaDB JDBC drivers are optional dependencies under their own licenses (GPL-2.0
 with the Universal FOSS Exception, and LGPL-2.1). The library does not ship them: the application
-that adds one takes on its license.
+that adds one takes on its license. The command-line tool's `-all` jar is the exception: it
+contains MySQL's driver, so whoever hands that jar on hands on the driver under its license.
 
 Copyright 2026 Mohamed Salah.

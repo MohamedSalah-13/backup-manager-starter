@@ -29,8 +29,10 @@ import java.util.function.Supplier;
  * <p>Otherwise a container is started when Docker is running Linux containers. With neither,
  * the tests are skipped rather than failed: that is the case on a GitHub Actions Windows runner,
  * whose Docker only runs Windows containers.
+ *
+ * <p>Public, and in this module's test jar, so the command-line tool's tests use the same server.
  */
-final class MySqlTestServer {
+public final class MySqlTestServer {
 
     private static final String MYSQL_IMAGE = "mysql:8.4";
     private static final String MARIADB_IMAGE = "mariadb:11.4";
@@ -41,12 +43,12 @@ final class MySqlTestServer {
     private MySqlTestServer() {
     }
 
-    static Server require() {
+    public static Server require() {
         return require("backup.test.mysql", "MySQL",
                 () -> new MySQLContainer(MYSQL_IMAGE).withUsername("root"));
     }
 
-    static Server requireMariaDb() {
+    public static Server requireMariaDb() {
         return require("backup.test.mariadb", "MariaDB",
                 () -> new MariaDBContainer(MARIADB_IMAGE).withUsername("root"));
     }
@@ -95,13 +97,13 @@ final class MySqlTestServer {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    record Server(String host, int port, String user, String password) {
+    public record Server(String host, int port, String user, String password) {
 
-        MySqlConfig config(String database) {
+        public MySqlConfig config(String database) {
             return MySqlConfig.of(host, port, database, user, password);
         }
 
-        Connection connect(String database) throws SQLException {
+        public Connection connect(String database) throws SQLException {
             return DriverManager.getConnection(
                     "jdbc:mysql://" + host + ":" + port + "/" + database
                             + "?useSSL=false&allowPublicKeyRetrieval=true",
@@ -109,13 +111,13 @@ final class MySqlTestServer {
         }
 
         /** Creates an empty database with a name no other test or run will pick. */
-        String createDatabase() throws SQLException {
+        public String createDatabase() throws SQLException {
             String name = "bm_test_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
             execute("CREATE DATABASE `" + name + "` CHARACTER SET utf8mb4");
             return name;
         }
 
-        void dropDatabase(String name) throws SQLException {
+        public void dropDatabase(String name) throws SQLException {
             if (name != null) {
                 execute("DROP DATABASE IF EXISTS `" + name + "`");
             }
