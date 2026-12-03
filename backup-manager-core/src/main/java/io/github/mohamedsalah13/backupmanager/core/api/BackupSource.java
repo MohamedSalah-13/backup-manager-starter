@@ -41,6 +41,13 @@ public interface BackupSource extends AutoCloseable {
     /**
      * Reads a payload previously written by {@link #dump} and applies it. Do not close
      * {@code in}.
+     *
+     * <p>Restoring an incremental or differential backup calls this once for each backup of
+     * its chain, oldest first, each applied on top of the ones before. A source that produces
+     * those types must let a later backup's copy of an item replace an earlier one's: to decide
+     * whether to overwrite an item, ask {@link RestoreContext#replacesExisting(String)} and
+     * {@linkplain RestoreContext#markRestored mark} what was written, rather than
+     * {@link RestoreContext#isReplaceExisting()}, which is false past the first backup.
      */
     void restore(RestoreContext ctx, InputStream in) throws Exception;
 

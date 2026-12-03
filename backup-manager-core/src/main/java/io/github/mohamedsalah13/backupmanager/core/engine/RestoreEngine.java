@@ -41,7 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <p>Restoring an incremental backup replays the whole chain — the anchoring full backup
  * first, then each increment in order — because an increment alone contains only what
- * changed.
+ * changed. Each is applied on top of the ones before it, so the newest version of an item
+ * wins; see {@link RestoreContext#nextLink}.
  */
 public class RestoreEngine {
 
@@ -107,6 +108,7 @@ public class RestoreEngine {
                 log.info("Restoring a chain of {} backups, oldest first", chain.size());
             }
 
+            RestoreContext ctx = null;
             for (int i = 0; i < chain.size(); i++) {
                 BackupRecord link = chain.get(i);
                 if (cancelled.get()) {
@@ -114,10 +116,18 @@ public class RestoreEngine {
                 }
                 combined.report(job.getName(), BackupPhase.PREPARING,
                         ProgressStep.RESTORING_LINK.with(i + 1, chain.size(), link.getFileName()));
-                restoreSingle(job, link, opts, workDir, combined, cancelled,
-                        // Only the first link may replace existing data; later links merge
-                        // into what the earlier ones just wrote.
-                        i == 0 && opts.isReplaceExisting());
+                ctx = ctx == null
+                        ? new RestoreContext(link, workDir, combined, cancelled)
+                                .setChainLength(chain.size())
+                                .setReplaceExisting(opts.isReplaceExisting())
+                                .setContinueOnError(opts.isContinueOnError())
+                                .setTargetOverride(opts.getTargetOverride())
+                                .setDryRun(opts.isDryRun())
+                        // Applied on top of the earlier links: it may not drop what they wrote,
+                        // but what it holds is newer, so it replaces their copy of an item.
+                        // The contexts share what was written, so this holds for any source.
+                        : ctx.nextLink(link);
+                restoreSingle(job, ctx, opts, workDir, combined);
             }
 
             if (announce) {
@@ -149,10 +159,10 @@ public class RestoreEngine {
         }
     }
 
-    private void restoreSingle(BackupJob job, BackupRecord record, RestoreOptions options,
-                               Path workDir, ProgressCallback progress, AtomicBoolean cancelled,
-                               boolean replaceExisting) throws Exception {
+    private void restoreSingle(BackupJob job, RestoreContext ctx, RestoreOptions options,
+                               Path workDir, ProgressCallback progress) throws Exception {
 
+        BackupRecord record = ctx.getRecord();
         Path local = downloadArtifact(job, record, workDir, progress);
 
         if (options.isVerifyChecksum() && record.getChecksum() != null) {
@@ -176,12 +186,6 @@ public class RestoreEngine {
         // The codec comes from the record, not the job: a job whose compression setting
         // changed must still be able to read what it wrote last month.
         Compressor compressor = Compressors.byId(record.getCompressorId());
-
-        RestoreContext ctx = new RestoreContext(record, workDir, progress, cancelled)
-                .setReplaceExisting(replaceExisting)
-                .setContinueOnError(options.isContinueOnError())
-                .setTargetOverride(options.getTargetOverride())
-                .setDryRun(options.isDryRun());
 
         BackupSource source = job.getSource();
         try (InputStream fileIn = new BufferedInputStream(Files.newInputStream(local), 1 << 16);
@@ -334,7 +338,11 @@ public class RestoreEngine {
             return replaceExisting;
         }
 
-        /** False merges into existing data instead of overwriting it. */
+        /**
+         * False merges into existing data instead of overwriting it: what was at the target
+         * before the restore is kept. Either way, a later backup of an incremental or
+         * differential chain replaces what an earlier one restored, so the newest version wins.
+         */
         public RestoreOptions setReplaceExisting(boolean replaceExisting) {
             this.replaceExisting = replaceExisting;
             return this;
