@@ -3,6 +3,7 @@ package io.github.mohamedsalah13.backupmanager.core.engine;
 import io.github.mohamedsalah13.backupmanager.core.api.BackupListener;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupProgress;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,5 +97,10 @@ public final class ListenerDispatcher implements BackupListener {
     @Override
     public void onRestoreFailed(BackupRecord record, Throwable error) {
         dispatch("onRestoreFailed", l -> l.onRestoreFailed(record, error));
+    }
+
+    @Override
+    public void onRestoreTested(BackupRecord record, RestoreTest result) {
+        dispatch("onRestoreTested", l -> l.onRestoreTested(record, result));
     }
 }

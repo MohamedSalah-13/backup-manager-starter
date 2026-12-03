@@ -5,6 +5,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.BackupListener;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.StoredLocation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,7 +69,7 @@ public final class BackupNotifier implements AutoCloseable {
     /** The events a notifier sends unless told otherwise. */
     public static final Set<NotificationEvent> DEFAULT_EVENTS = Set.copyOf(EnumSet.of(
             NotificationEvent.FAILED, NotificationEvent.PARTIAL, NotificationEvent.RECOVERED,
-            NotificationEvent.STALE));
+            NotificationEvent.STALE, NotificationEvent.RESTORE_TEST_FAILED));
 
     public static final Duration DEFAULT_STALE_CHECK_INTERVAL = Duration.ofMinutes(15);
 
@@ -244,6 +245,14 @@ public final class BackupNotifier implements AutoCloseable {
         public void onCancelled(BackupRecord record) {
             wentWrongBefore.remove(record.getId());
         }
+
+        @Override
+        public void onRestoreTested(BackupRecord record, RestoreTest result) {
+            if (!result.passed() && events.contains(NotificationEvent.RESTORE_TEST_FAILED)) {
+                BackupRecord tested = record.copy();
+                post(() -> deliver(restoreTestNotification(tested, result)));
+            }
+        }
     }
 
     private void post(Runnable work) {
@@ -325,6 +334,14 @@ public final class BackupNotifier implements AutoCloseable {
         }
         return new Notification(event, run.getJobName(), run, null, clock.instant(), origin,
                 texts.text("subject." + event.name(), run.getJobName()), text.toString());
+    }
+
+    private Notification restoreTestNotification(BackupRecord tested, RestoreTest result) {
+        String text = texts.text("text.RESTORE_TEST_FAILED", tested.getJobName(), origin,
+                texts.dateTime(tested.getStartedAt()), texts.dateTime(result.testedAt()))
+                + '\n' + texts.text("text.error", String.valueOf(result.error()));
+        return new Notification(NotificationEvent.RESTORE_TEST_FAILED, tested.getJobName(), tested, null,
+                clock.instant(), origin, texts.text("subject.RESTORE_TEST_FAILED", tested.getJobName()), text);
     }
 
     // --------------------------------------------------------------- staleness
@@ -447,8 +464,8 @@ public final class BackupNotifier implements AutoCloseable {
         }
 
         /**
-         * Which events to send; by default {@link #DEFAULT_EVENTS}: failed, partial, recovered and
-         * stale. {@link NotificationEvent#TEST} is only ever sent by {@link #sendTest()}.
+         * Which events to send; by default {@link #DEFAULT_EVENTS}: failed, partial, recovered,
+         * stale and a failed restore test. {@link NotificationEvent#TEST} is only ever sent by {@link #sendTest()}.
          */
         public Builder events(NotificationEvent... chosen) {
             return events(new java.util.HashSet<>(java.util.Arrays.asList(chosen)));

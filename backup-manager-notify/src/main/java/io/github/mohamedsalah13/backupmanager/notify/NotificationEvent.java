@@ -18,6 +18,12 @@ public enum NotificationEvent {
      */
     STALE,
 
+    /**
+     * A backup did not restore when it was tested, by the job's restore-test schedule or on
+     * request: it may be damaged, or no longer opens with the job's password.
+     */
+    RESTORE_TEST_FAILED,
+
     /** Sent by {@link BackupNotifier#sendTest()}, to see that a channel delivers. */
     TEST
 }

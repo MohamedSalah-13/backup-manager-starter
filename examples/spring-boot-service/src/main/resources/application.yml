@@ -76,6 +76,11 @@ backup:
         zone: Africa/Cairo            # pinned, so a server move does not shift it
         catch-up-if-missed: true      # down at 02:00? back up a minute after starting again
 
+      restore-test:                   # prove the latest backup restores, every Sunday at 03:00
+        cron: "0 0 3 * * SUN"
+        zone: Africa/Cairo
+        method: scratch               # into an in-memory H2 database, dropped afterwards
+
       compression: gzip
 
       encryption:

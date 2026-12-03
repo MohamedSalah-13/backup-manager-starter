@@ -2,6 +2,7 @@ package io.github.mohamedsalah13.backupmanager.spring.actuate;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint;
 import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 import org.springframework.boot.actuate.endpoint.annotation.Selector;
@@ -12,7 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Actuator endpoint at {@code /actuator/backup}: inspect history and trigger a run.
+ * Actuator endpoint at {@code /actuator/backup}: inspect history and trigger a run. Each job
+ * shows its latest restore test and when the next is due, and each backup the test it had.
  *
  * <p>The write operation starts a backup, so expose this endpoint only on a secured
  * management port. It is read-mostly by design — restore is deliberately absent, since
@@ -39,6 +41,10 @@ public class BackupEndpoint {
             detail.put("lastRun", status.lastRun());
             detail.put("nextRun", status.nextRun());
             detail.put("totalBackups", status.totalBackups());
+            if (status.lastRestoreTest() != null) {
+                detail.put("lastRestoreTest", describe(status.lastRestoreTest()));
+            }
+            manager.nextRestoreTestOf(name).ifPresent(next -> detail.put("nextRestoreTest", next));
             result.put(name, detail);
         });
         return result;
@@ -89,6 +95,21 @@ public class BackupEndpoint {
                 .toList());
         if (record.getErrorMessage() != null) {
             detail.put("error", record.getErrorMessage());
+        }
+        if (record.getRestoreTest() != null) {
+            detail.put("restoreTest", describe(record.getRestoreTest()));
+        }
+        return detail;
+    }
+
+    static Map<String, Object> describe(RestoreTest test) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("testedAt", test.testedAt());
+        detail.put("passed", test.passed());
+        detail.put("method", test.method());
+        detail.put("durationMs", test.durationMillis());
+        if (test.error() != null) {
+            detail.put("error", test.error());
         }
         return detail;
     }

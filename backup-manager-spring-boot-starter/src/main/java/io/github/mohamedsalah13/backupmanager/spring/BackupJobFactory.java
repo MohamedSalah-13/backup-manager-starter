@@ -11,6 +11,7 @@ import io.github.mohamedsalah13.backupmanager.core.crypto.NoEncryption;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.RetentionRule;
 import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.retention.RetentionPolicies;
@@ -55,7 +56,7 @@ public class BackupJobFactory {
                 .source(createSource(jobName, props.getSource()))
                 .compressor(createCompressor(props.getCompression()))
                 .encryptor(createEncryptor(props.getEncryption()))
-                .schedule(createSchedule(jobName, props.getSchedule()))
+                .schedule(createSchedule(jobName, "schedule", props.getSchedule()))
                 .retention(createRetention(props.getRetention()))
                 .defaultType(parseType(props.getType()))
                 .fullEvery(props.getFullEvery())
@@ -68,6 +69,11 @@ public class BackupJobFactory {
 
         if (props.isBackupOnShutdown()) {
             builder.backupOnShutdown(props.getShutdownMaxWait());
+        }
+        BackupProperties.RestoreTestProperties restoreTest = props.getRestoreTest();
+        if (restoreTest != null) {
+            builder.restoreTest(createSchedule(jobName, "restore-test", restoreTest),
+                    restoreTest.getMethod() != null ? restoreTest.getMethod() : RestoreTest.Method.READ);
         }
         if (props.getPathPrefix() != null) {
             builder.pathPrefix(props.getPathPrefix());
@@ -187,7 +193,7 @@ public class BackupJobFactory {
         return AesGcmEncryptor.withPassword(props.getPassword());
     }
 
-    private Schedule createSchedule(String jobName, BackupProperties.ScheduleProperties props) {
+    private Schedule createSchedule(String jobName, String property, BackupProperties.ScheduleProperties props) {
         if (props == null) {
             return Schedule.manual();
         }
@@ -204,7 +210,7 @@ public class BackupJobFactory {
             return schedule;
         }
         if (!schedule.isAutomatic()) {
-            throw new BackupException.Configuration("Job '" + jobName + "' sets schedule.catch-up-if-missed"
+            throw new BackupException.Configuration("Job '" + jobName + "' sets " + property + ".catch-up-if-missed"
                     + " but has no cron or fixed-rate, so it never runs on its own and has no run to miss");
         }
         return props.getCatchUpDelay() != null

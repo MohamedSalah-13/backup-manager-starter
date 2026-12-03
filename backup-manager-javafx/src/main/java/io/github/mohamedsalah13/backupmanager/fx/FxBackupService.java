@@ -9,6 +9,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupProgress;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
@@ -209,7 +210,10 @@ public class FxBackupService {
         return task;
     }
 
-    /** Reads a backup end to end without writing anything, to prove it is intact. */
+    /**
+     * Reads a backup end to end without writing anything, to prove it is intact. The result is
+     * kept on the backup, and the history shows it once the test ends.
+     */
     public Task<Boolean> verify(String recordId, Consumer<Boolean> onResult) {
         Task<Boolean> task = new Operation<>() {
             @Override
@@ -378,6 +382,12 @@ public class FxBackupService {
         @Override
         public void onDeleted(BackupRecord record, String reason) {
             runOnFxThread(() -> history.removeIf(r -> r.getId().equals(record.getId())));
+        }
+
+        /** Shows the result on its backup, whether the test was asked for here or ran on its own. */
+        @Override
+        public void onRestoreTested(BackupRecord record, RestoreTest result) {
+            runOnFxThread(() -> history.replaceAll(r -> r.getId().equals(record.getId()) ? record : r));
         }
     }
 }

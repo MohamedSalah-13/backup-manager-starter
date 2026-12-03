@@ -43,6 +43,9 @@ public enum ProgressStep {
     /** The file name. */
     VERIFYING_FILE("Verifying {0}"),
     RESTORE_COMPLETE("Restore complete"),
+    /** The scratch target: a database name, or a file. */
+    RESTORING_TO_SCRATCH("Restoring into {0} to test it"),
+    RESTORE_TEST_PASSED("The restore test passed"),
 
     // -------------------------------------------------------- files and folders
     /** How many files so far. */

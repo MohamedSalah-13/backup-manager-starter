@@ -333,6 +333,32 @@ public class MySqlBackupSource implements BackupSource {
     }
 
     /**
+     * A new database on the same server for a restore test, named {@code bm_restore_test_}
+     * and twelve hexadecimal digits. The restore creates it, as it would a database missing
+     * after a lost server, and {@link #dropScratchTarget} drops it, so the account needs to be
+     * allowed both, on that name at least: {@code GRANT ALL ON `bm\_restore\_test\_%`.* TO ...}.
+     */
+    @Override
+    public Optional<String> scratchTarget(Path workDir) {
+        return Optional.of(SCRATCH_PREFIX + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+    }
+
+    @Override
+    public void dropScratchTarget(String database) throws SQLException {
+        // Only ever a database this source named: a mistake here must not drop a real one.
+        if (!database.matches(SCRATCH_PREFIX + "[0-9a-f]{12}")) {
+            throw new IllegalArgumentException("Not a scratch database of a restore test: " + database);
+        }
+        try (Connection connection = config.openServerConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("DROP DATABASE IF EXISTS " + SqlValueWriter.identifier(database));
+        }
+        log.info("Dropped {}, which a restore test had restored into", database);
+    }
+
+    static final String SCRATCH_PREFIX = "bm_restore_test_";
+
+    /**
      * Creates the database a restore goes into when the server does not have it, as on a new
      * server after the old one was lost. A dump holds the tables, not the database around them,
      * so without this the restore stops at "Unknown database".

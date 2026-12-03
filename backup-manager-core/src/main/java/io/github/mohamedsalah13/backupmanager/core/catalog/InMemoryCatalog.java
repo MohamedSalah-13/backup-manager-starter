@@ -23,6 +23,16 @@ public class InMemoryCatalog implements BackupCatalog {
     }
 
     @Override
+    public Optional<BackupRecord> update(String id, java.util.function.Consumer<BackupRecord> change) {
+        BackupRecord changed = records.computeIfPresent(id, (key, stored) -> {
+            BackupRecord copy = stored.copy();
+            change.accept(copy);
+            return copy;
+        });
+        return Optional.ofNullable(changed).map(BackupRecord::copy);
+    }
+
+    @Override
     public Optional<BackupRecord> findById(String id) {
         return Optional.ofNullable(records.get(id)).map(BackupRecord::copy);
     }

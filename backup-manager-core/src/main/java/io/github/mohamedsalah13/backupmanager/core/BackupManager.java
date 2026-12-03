@@ -13,6 +13,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.schedule.BackupScheduler;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import org.slf4j.Logger;
@@ -28,6 +29,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -91,6 +93,7 @@ public class BackupManager implements AutoCloseable {
     private final RestoreEngine restoreEngine;
     private final CatalogRebuilder catalogRebuilder;
     private final BackupScheduler scheduler;
+    private final BackupScheduler restoreTestScheduler;
     private final ExecutorService workers;
     private final Path workRoot;
     private final boolean ownsExecutor;
@@ -103,12 +106,15 @@ public class BackupManager implements AutoCloseable {
         b.listeners.forEach(this.listeners::add);
         this.workRoot = b.workRoot;
         this.backupEngine = new BackupEngine(catalog, listeners, workRoot, b.clock);
-        this.restoreEngine = new RestoreEngine(catalog, listeners, workRoot);
+        this.restoreEngine = new RestoreEngine(catalog, listeners, workRoot, b.clock);
         this.catalogRebuilder = new CatalogRebuilder(catalog, workRoot);
         this.ownsExecutor = b.executor == null;
         this.workers = b.executor != null ? b.executor : defaultExecutor(b.parallelism);
         this.scheduler = new BackupScheduler(this::runScheduled, b.clock,
                 jobName -> catalog.findLatestSuccessful(jobName).map(BackupRecord::getStartedAt));
+        this.restoreTestScheduler = new BackupScheduler(this::runScheduledRestoreTest, b.clock,
+                jobName -> lastRestoreTest(jobName).map(RestoreTest::testedAt),
+                BackupJob::getRestoreTestSchedule, "Restore test of job", "restore test");
         b.jobs.forEach(job -> jobs.put(job.getName(), job));
     }
 
@@ -133,7 +139,9 @@ public class BackupManager implements AutoCloseable {
         }
         started = true;
         jobs.values().forEach(scheduler::schedule);
+        jobs.values().forEach(restoreTestScheduler::schedule);
         scheduler.start();
+        restoreTestScheduler.start();
         log.info("Backup manager started with {} job(s)", jobs.size());
     }
 
@@ -148,6 +156,9 @@ public class BackupManager implements AutoCloseable {
         jobs.put(job.getName(), job);
         if (started) {
             scheduler.schedule(job);
+            // Unbooked first: a replacement job with no restore test must not keep the old one's.
+            restoreTestScheduler.unschedule(job.getName());
+            restoreTestScheduler.schedule(job);
         }
         log.info("Registered backup job '{}'", job.getName());
     }
@@ -155,6 +166,7 @@ public class BackupManager implements AutoCloseable {
     public void removeJob(String jobName) {
         jobs.remove(jobName);
         scheduler.unschedule(jobName);
+        restoreTestScheduler.unschedule(jobName);
     }
 
     public Optional<BackupJob> getJob(String jobName) {
@@ -532,15 +544,84 @@ public class BackupManager implements AutoCloseable {
     }
 
     /**
-     * Reads a backup end to end and decodes it without writing anything.
+     * Reads a backup end to end and decodes it without writing anything, and keeps the result
+     * on its record as {@link #testRestore(String, RestoreTest.Method, ProgressCallback)} does.
      *
-     * <p>Worth running on a schedule of its own. A backup nobody has ever read is a
-     * hypothesis, not a safety net.
+     * <p>Worth running on a schedule of its own: see {@link BackupJob.Builder#restoreTest}. A
+     * backup nobody has ever read is a hypothesis, not a safety net.
+     *
+     * @return whether the test passed
      */
     public boolean testRestore(String recordId, ProgressCallback progress) {
-        BackupRecord record = catalog.findById(recordId).orElseThrow(() ->
-                new BackupException("No backup with id " + recordId + " is in the catalog"));
-        return restoreEngine.testRestore(requireJob(record.getJobName()), record, progress);
+        return testRestore(recordId, RestoreTest.Method.READ, progress).passed();
+    }
+
+    /**
+     * Tests whether a backup restores, keeps the result on its record, and tells the listeners
+     * ({@link BackupListener#onRestoreTested}).
+     *
+     * <p>A test changes none of the data the job backs up, so it does not claim the job: the
+     * job may back up, and a scheduled backup is never skipped, while a test runs. When the
+     * backup is deleted during the test, by retention after such a backup, the result is
+     * returned but neither kept nor announced, because the test may have failed for that very
+     * reason.
+     *
+     * @return the result; a failed test is a result, not an exception
+     */
+    public RestoreTest testRestore(String recordId, RestoreTest.Method method, ProgressCallback progress) {
+        BackupRecord record = findRecord(recordId);
+        return testAndRecord(requireJob(record.getJobName()), record, method, progress);
+    }
+
+    /**
+     * Tests the job's latest restorable backup the way its {@linkplain BackupJob#getRestoreTestSchedule()
+     * schedule} does, with the job's method.
+     *
+     * @return the result, or empty when the job has no restorable backup to test
+     */
+    public Optional<RestoreTest> testLatestRestore(String jobName, ProgressCallback progress) {
+        BackupJob job = requireJob(jobName);
+        Optional<BackupRecord> latest = catalog.findLatestSuccessful(jobName);
+        if (latest.isEmpty()) {
+            log.info("Job '{}' has no restorable backup, so there is nothing to test", jobName);
+            return Optional.empty();
+        }
+        return Optional.of(testAndRecord(job, latest.get(), job.getRestoreTestMethod(), progress));
+    }
+
+    private RestoreTest testAndRecord(BackupJob job, BackupRecord record, RestoreTest.Method method,
+                                      ProgressCallback progress) {
+        RestoreTest result = restoreEngine.test(job, record, method, progress);
+        Optional<BackupRecord> updated = catalog.update(record.getId(), r -> r.setRestoreTest(result));
+        if (updated.isEmpty()) {
+            log.info("Backup {} of job '{}' was deleted while it was being tested, so the result ({}) is not kept",
+                    record.getFileName(), job.getName(), result.passed() ? "passed" : "failed");
+            return result;
+        }
+        listeners.onRestoreTested(updated.get(), result);
+        return result;
+    }
+
+    private void runScheduledRestoreTest(BackupJob job) {
+        log.info("Scheduled restore test of job '{}'", job.getName());
+        try {
+            testLatestRestore(job.getName(), ProgressCallback.NOOP);
+        } catch (RuntimeException e) {
+            log.error("Scheduled restore test of '{}' threw: {}", job.getName(), e.toString(), e);
+        }
+    }
+
+    /** The most recent test of any of the job's backups, passed or not. */
+    public Optional<RestoreTest> lastRestoreTest(String jobName) {
+        return catalog.findByJob(jobName).stream()
+                .map(BackupRecord::getRestoreTest)
+                .filter(java.util.Objects::nonNull)
+                .max(Comparator.comparing(RestoreTest::testedAt));
+    }
+
+    /** When the job's backups are next tested on their own, if they are. */
+    public Optional<ZonedDateTime> nextRestoreTestOf(String jobName) {
+        return restoreTestScheduler.nextRunOf(jobName);
     }
 
     // ------------------------------------------------------------- history
@@ -665,7 +746,8 @@ public class BackupManager implements AutoCloseable {
     public Map<String, JobStatus> status() {
         Map<String, JobStatus> result = new LinkedHashMap<>();
         for (BackupJob job : jobs.values()) {
-            Optional<BackupRecord> last = catalog.findByJob(job.getName()).stream().findFirst();
+            List<BackupRecord> records = catalog.findByJob(job.getName());
+            Optional<BackupRecord> last = records.stream().findFirst();
             result.put(job.getName(), new JobStatus(
                     job.getName(),
                     job.isEnabled(),
@@ -673,12 +755,22 @@ public class BackupManager implements AutoCloseable {
                     last.map(BackupRecord::getStatus).orElse(null),
                     last.map(BackupRecord::getStartedAt).orElse(null),
                     scheduler.nextRunOf(job.getName()).orElse(null),
-                    catalog.findByJob(job.getName()).size()));
+                    records.size(),
+                    records.stream()
+                            .map(BackupRecord::getRestoreTest)
+                            .filter(java.util.Objects::nonNull)
+                            .max(Comparator.comparing(RestoreTest::testedAt))
+                            .orElse(null)));
         }
         return result;
     }
 
-    /** Snapshot of one job's health. */
+    /**
+     * Snapshot of one job's health.
+     *
+     * @param lastRestoreTest the most recent test of any of its backups, or null when none has
+     *                        been tested
+     */
     public record JobStatus(
             String jobName,
             boolean enabled,
@@ -686,13 +778,22 @@ public class BackupManager implements AutoCloseable {
             io.github.mohamedsalah13.backupmanager.core.model.BackupStatus lastStatus,
             java.time.Instant lastRun,
             ZonedDateTime nextRun,
-            int totalBackups) {
+            int totalBackups,
+            RestoreTest lastRestoreTest) {
+
+        /** As the canonical constructor, with no restore test. */
+        public JobStatus(String jobName, boolean enabled, boolean running,
+                         io.github.mohamedsalah13.backupmanager.core.model.BackupStatus lastStatus,
+                         java.time.Instant lastRun, ZonedDateTime nextRun, int totalBackups) {
+            this(jobName, enabled, running, lastStatus, lastRun, nextRun, totalBackups, null);
+        }
     }
 
     @Override
     public void close() {
         log.info("Shutting down the backup manager");
         scheduler.close();
+        restoreTestScheduler.close();
         if (ownsExecutor) {
             workers.shutdown();
             try {

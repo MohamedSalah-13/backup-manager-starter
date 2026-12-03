@@ -42,6 +42,8 @@ public class BackupRecord {
     private final List<StoredLocation> locations = new ArrayList<>();
     private String errorMessage;
     private final Map<String, String> attributes = new LinkedHashMap<>();
+    /** The last test of whether this backup restores; null until one has run. */
+    private RestoreTest restoreTest;
 
     public String getId() {
         return id;
@@ -201,6 +203,15 @@ public class BackupRecord {
         this.attributes.put(key, value);
     }
 
+    /** The last test of whether this backup restores, or null when it has never been tested. */
+    public RestoreTest getRestoreTest() {
+        return restoreTest;
+    }
+
+    public void setRestoreTest(RestoreTest restoreTest) {
+        this.restoreTest = restoreTest;
+    }
+
     /** Copies that are still usable for a restore. */
     public List<StoredLocation> availableLocations() {
         return locations.stream().filter(StoredLocation::isAvailable).toList();
@@ -240,6 +251,7 @@ public class BackupRecord {
         c.locations.addAll(locations);
         c.errorMessage = errorMessage;
         c.attributes.putAll(attributes);
+        c.restoreTest = restoreTest;
         return c;
     }
 

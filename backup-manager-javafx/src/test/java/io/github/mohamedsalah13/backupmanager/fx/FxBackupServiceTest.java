@@ -10,6 +10,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import javafx.application.Platform;
@@ -17,6 +18,7 @@ import javafx.beans.value.ObservableValue;
 import javafx.collections.ListChangeListener;
 import javafx.concurrent.Task;
 import javafx.scene.Scene;
+import javafx.scene.control.TableCell;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.junit.jupiter.api.AfterEach;
@@ -250,6 +252,46 @@ class FxBackupServiceTest {
         waitFor(() -> onFx(() -> history.getTable().getItems().stream().anyMatch(r -> r.getId().equals(record.getId()))));
     }
 
+    @Test
+    void aRestoreTestShowsOnItsBackupInTheHistoryWhoeverRanIt() throws Exception {
+        BackupRecord record = backup().succeeded.get(20, TimeUnit.SECONDS);
+        BackupHistoryPane history = onFx(() -> {
+            BackupHistoryPane pane = new BackupHistoryPane(service);
+            Stage stage = new Stage();
+            stage.setScene(new Scene(pane, 1500, 500));
+            stage.show();
+            return pane;
+        });
+        waitFor(() -> onFx(() -> history.getTable().getItems().stream().anyMatch(r -> r.getId().equals(record.getId()))));
+        assertThat(onFx(() -> history.getTable().getColumns().stream().map(c -> c.getText()).toList()))
+                .contains("Restore test");
+
+        // Tested by the manager directly, as its schedule does.
+        manager.testRestore(record.getId(), RestoreTest.Method.READ, ProgressCallback.NOOP);
+        waitFor(() -> onFx(() -> cellTexts(history).stream().anyMatch(text -> text.startsWith("Passed "))));
+
+        // And through the pane's service, this time failing.
+        source.refuseRestore = "the payload is unreadable";
+        CompletableFuture<Boolean> verified = new CompletableFuture<>();
+        onFx(() -> service.verify(record.getId(), verified::complete));
+        assertThat(verified.get(20, TimeUnit.SECONDS)).isFalse();
+        waitFor(() -> onFx(() -> cellTexts(history).stream().anyMatch(text -> text.startsWith("Failed "))));
+        RestoreTest shown = onFx(() -> history.getTable().getItems().stream()
+                .filter(r -> r.getId().equals(record.getId())).findFirst().orElseThrow().getRestoreTest());
+        assertThat(shown.passed()).isFalse();
+        assertThat(shown.error()).contains("the payload is unreadable");
+        assertThat(offFxThread).isEmpty();
+    }
+
+    private static List<String> cellTexts(BackupHistoryPane pane) {
+        pane.getTable().layout();
+        return pane.getTable().lookupAll(".table-cell").stream()
+                .filter(node -> node instanceof TableCell<?, ?>)
+                .map(node -> ((TableCell<?, ?>) node).getText())
+                .filter(text -> text != null)
+                .toList();
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private Outcome backup() throws Exception {
@@ -305,6 +347,7 @@ class FxBackupServiceTest {
     static final class GatedSource implements BackupSource {
 
         volatile String failWith;
+        volatile String refuseRestore;
         final AtomicReference<String> restored = new AtomicReference<>();
         private volatile CountDownLatch gate;
         private final Semaphore dumping = new Semaphore(0);
@@ -351,6 +394,9 @@ class FxBackupServiceTest {
         @Override
         public void restore(RestoreContext ctx, InputStream in) throws Exception {
             restored.set(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            if (refuseRestore != null) {
+                throw new IOException(refuseRestore);
+            }
         }
     }
 }

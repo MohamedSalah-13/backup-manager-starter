@@ -125,14 +125,15 @@ public class BackupNotificationAutoConfiguration {
         Set<NotificationEvent> chosen = EnumSet.noneOf(NotificationEvent.class);
         for (String name : properties.getEvents()) {
             try {
-                NotificationEvent event = NotificationEvent.valueOf(name.strip().toUpperCase(Locale.ROOT));
+                NotificationEvent event = NotificationEvent.valueOf(
+                        name.strip().toUpperCase(Locale.ROOT).replace('-', '_'));
                 if (event == NotificationEvent.TEST) {
                     throw new IllegalArgumentException();
                 }
                 chosen.add(event);
             } catch (IllegalArgumentException e) {
                 throw new BackupException.Configuration("backup.notifications.events: unknown event '" + name
-                        + "'; use failed, partial, recovered or stale");
+                        + "'; use failed, partial, recovered, stale or restore-test-failed");
             }
         }
         return chosen;

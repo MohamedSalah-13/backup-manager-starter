@@ -7,6 +7,8 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import io.github.mohamedsalah13.backupmanager.core.util.ProcessRunner;
 import org.junit.jupiter.api.AfterEach;
@@ -25,6 +27,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -137,6 +140,36 @@ class MySqlRoundTripTest {
         manager.restore(record.getId(), new RestoreEngine.RestoreOptions(), ProgressCallback.NOOP);
 
         assertRestored(source);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = MySqlBackupSource.Strategy.class, names = {"JDBC", "NATIVE_TOOL"})
+    void aRestoreTestRestoresIntoAScratchDatabaseThenDropsIt(MySqlBackupSource.Strategy strategy) throws Exception {
+        BackupRecord record = backUp(strategy);
+        try (Connection connection = server.connect(source);
+             Statement statement = connection.createStatement()) {
+            statement.execute("CALL add_invoice(9, 3, 5.00)");
+        }
+        List<String> scratch = new CopyOnWriteArrayList<>();
+        ProgressCallback progress = p -> {
+            if (p.message() != null && p.message().step() == ProgressStep.RESTORING_TO_SCRATCH) {
+                scratch.add(String.valueOf(p.message().args().get(0)));
+            }
+        };
+
+        RestoreTest result = manager.testRestore(record.getId(), RestoreTest.Method.SCRATCH, progress);
+
+        assertThat(result.passed()).as(String.valueOf(result.error())).isTrue();
+        assertThat(result.method()).isEqualTo(RestoreTest.Method.SCRATCH);
+        assertThat(scratch).singleElement().asString().matches("bm_restore_test_[0-9a-f]{12}");
+        try (Connection connection = server.connect(source);
+             Statement statement = connection.createStatement()) {
+            assertThat(rows(statement, "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA"
+                    + " WHERE SCHEMA_NAME LIKE 'bm!_restore!_test!_%' ESCAPE '!'"))
+                    .as("the scratch database is dropped").isEmpty();
+            assertThat(rows(statement, "SELECT id FROM invoices WHERE id = 9"))
+                    .as("the source keeps what changed after the backup").containsExactly(List.of("9"));
+        }
     }
 
     private void assertRestored(String database) throws SQLException {

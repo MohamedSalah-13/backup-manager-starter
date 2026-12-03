@@ -44,6 +44,8 @@ public final class BackupJob {
     private final Duration retryDelay;
     private final boolean requireAllDestinations;
     private final Duration shutdownBackupWait;
+    private final Schedule restoreTestSchedule;
+    private final RestoreTest.Method restoreTestMethod;
 
     private BackupJob(Builder b) {
         this.name = b.name;
@@ -54,6 +56,8 @@ public final class BackupJob {
         this.encryptor = b.encryptor;
         this.retention = b.retention;
         this.schedule = b.schedule;
+        this.restoreTestSchedule = b.restoreTestSchedule;
+        this.restoreTestMethod = b.restoreTestMethod;
         this.defaultType = b.defaultType;
         this.fullEvery = b.fullEvery;
         this.pathPrefix = b.pathPrefix;
@@ -150,6 +154,16 @@ public final class BackupJob {
         return shutdownBackupWait != null;
     }
 
+    /** When the job's latest backup is tested to see that it restores; manual, the default, for never on its own. */
+    public Schedule getRestoreTestSchedule() {
+        return restoreTestSchedule;
+    }
+
+    /** How far a test of this job's backups goes; see {@link Builder#restoreTest(Schedule, RestoreTest.Method)}. */
+    public RestoreTest.Method getRestoreTestMethod() {
+        return restoreTestMethod;
+    }
+
     /** The longest the application waits for this job's backup as it closes, or {@code null} for none. */
     public Duration getShutdownBackupWait() {
         return shutdownBackupWait;
@@ -181,6 +195,8 @@ public final class BackupJob {
         private Duration retryDelay = Duration.ofSeconds(30);
         private boolean requireAllDestinations;
         private Duration shutdownBackupWait;
+        private Schedule restoreTestSchedule = Schedule.manual();
+        private RestoreTest.Method restoreTestMethod = RestoreTest.Method.READ;
 
         private Builder(String name) {
             if (name == null || name.isBlank()) {
@@ -340,6 +356,34 @@ public final class BackupJob {
                         "Job '" + name + "': the wait for a backup at shutdown must be positive but was " + maxWait);
             }
             this.shutdownBackupWait = maxWait;
+            return this;
+        }
+
+        /** As {@link #restoreTest(Schedule, RestoreTest.Method)}, reading the backup through. */
+        public Builder restoreTest(Schedule schedule) {
+            return restoreTest(schedule, RestoreTest.Method.READ);
+        }
+
+        /**
+         * Tests on a schedule of its own that the job's latest backup restores, and keeps the
+         * result on that backup's record. A backup nobody has read is a hypothesis, not a
+         * safety net.
+         *
+         * <p>{@link RestoreTest.Method#READ} downloads the backup, checks its checksum, decrypts
+         * it and reads it through. {@link RestoreTest.Method#SCRATCH} goes further where the
+         * source allows: it restores into a temporary database beside the real one, which the
+         * account must be allowed to create and drop, then drops it.
+         *
+         * <p>A test changes none of the data the job backs up, and does not stop the job from
+         * backing up while it runs. {@code BackupManager.testLatestRestore} runs the same test
+         * on request.
+         *
+         * @param schedule when to test, such as {@code Schedule.cron("0 0 4 * * SUN")}; a
+         *                 manual schedule for never
+         */
+        public Builder restoreTest(Schedule schedule, RestoreTest.Method method) {
+            this.restoreTestSchedule = Objects.requireNonNull(schedule, "schedule");
+            this.restoreTestMethod = Objects.requireNonNull(method, "method");
             return this;
         }
 

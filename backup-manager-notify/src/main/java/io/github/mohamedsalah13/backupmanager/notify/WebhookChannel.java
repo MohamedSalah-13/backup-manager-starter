@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.StoredLocation;
 
 import java.io.IOException;
@@ -135,6 +136,15 @@ public final class WebhookChannel implements NotificationChannel {
                     .put("path", location.getPath())
                     .put("available", location.isAvailable())
                     .put("failure", location.getFailureMessage());
+        }
+        RestoreTest test = r.getRestoreTest();
+        if (test != null) {
+            node.putObject("restoreTest")
+                    .put("testedAt", test.testedAt().toString())
+                    .put("passed", test.passed())
+                    .put("method", test.method().name())
+                    .put("durationMillis", test.durationMillis())
+                    .put("error", test.error());
         }
         return node;
     }

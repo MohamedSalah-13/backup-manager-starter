@@ -14,6 +14,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.StoredLocation;
 import io.github.mohamedsalah13.backupmanager.core.util.Checksums;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
@@ -21,9 +22,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -45,11 +50,18 @@ public class RestoreEngine {
     private final BackupCatalog catalog;
     private final ListenerDispatcher listeners;
     private final Path workRoot;
+    private final Clock clock;
 
     public RestoreEngine(BackupCatalog catalog, ListenerDispatcher listeners, Path workRoot) {
+        this(catalog, listeners, workRoot, Clock.systemUTC());
+    }
+
+    /** As {@link #RestoreEngine(BackupCatalog, ListenerDispatcher, Path)}, dating restore tests by {@code clock}. */
+    public RestoreEngine(BackupCatalog catalog, ListenerDispatcher listeners, Path workRoot, Clock clock) {
         this.catalog = catalog;
         this.listeners = listeners != null ? listeners : new ListenerDispatcher();
         this.workRoot = workRoot;
+        this.clock = clock != null ? clock : Clock.systemUTC();
     }
 
     /**
@@ -61,13 +73,24 @@ public class RestoreEngine {
      */
     public void restore(BackupJob job, BackupRecord record, RestoreOptions options,
                         ProgressCallback progress, AtomicBoolean cancelFlag) {
+        run(job, record, options, progress, cancelFlag, true);
+    }
+
+    /**
+     * @param announce false for a restore test, which is not a restore: it fires none of the
+     *                 {@code onRestore...} events, and its caller logs its outcome
+     */
+    private void run(BackupJob job, BackupRecord record, RestoreOptions options,
+                     ProgressCallback progress, AtomicBoolean cancelFlag, boolean announce) {
 
         ProgressCallback callback = progress != null ? progress : ProgressCallback.NOOP;
         ProgressCallback combined = callback.andThen(listeners::onProgress);
         AtomicBoolean cancelled = cancelFlag != null ? cancelFlag : new AtomicBoolean(false);
         RestoreOptions opts = options != null ? options : new RestoreOptions();
 
-        listeners.onRestoreStarted(record);
+        if (announce) {
+            listeners.onRestoreStarted(record);
+        }
         Path workDir = null;
         try {
             if (!record.getStatus().isRestorable()) {
@@ -75,7 +98,9 @@ public class RestoreEngine {
                         "Backup " + record.getFileName() + " is not restorable (status "
                                 + record.getStatus() + ")");
             }
-            workDir = Files.createDirectories(workRoot.resolve("restore-" + record.getId()));
+            // A directory of its own, not one named after the record: a restore test may read
+            // the same backup while it is being restored, and each deletes its directory after.
+            workDir = Files.createTempDirectory(Files.createDirectories(workRoot), "restore-" + record.getId() + "-");
 
             List<BackupRecord> chain = resolveChain(record);
             if (chain.size() > 1) {
@@ -95,19 +120,27 @@ public class RestoreEngine {
                         i == 0 && opts.isReplaceExisting());
             }
 
-            combined.report(job.getName(), BackupPhase.DONE, ProgressStep.RESTORE_COMPLETE.with());
-            listeners.onRestoreCompleted(record);
-            log.info("Restored {} for job '{}'", record.getFileName(), job.getName());
+            if (announce) {
+                combined.report(job.getName(), BackupPhase.DONE, ProgressStep.RESTORE_COMPLETE.with());
+                listeners.onRestoreCompleted(record);
+                log.info("Restored {} for job '{}'", record.getFileName(), job.getName());
+            }
 
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            listeners.onRestoreFailed(record, e);
+            if (announce) {
+                listeners.onRestoreFailed(record, e);
+            }
             throw new BackupException("Restore cancelled", e);
         } catch (Exception e) {
-            log.error("Restore of {} failed: {}", record.getFileName(), e.toString(), e);
+            if (announce) {
+                log.error("Restore of {} failed: {}", record.getFileName(), e.toString(), e);
+            }
             combined.report(job.getName(), BackupPhase.FAILED,
                     ProgressStep.FAILURE.with(BackupEngine.rootMessage(e)));
-            listeners.onRestoreFailed(record, e);
+            if (announce) {
+                listeners.onRestoreFailed(record, e);
+            }
             throw e instanceof BackupException be
                     ? be
                     : new BackupException("Restore failed: " + BackupEngine.rootMessage(e), e);
@@ -226,16 +259,66 @@ public class RestoreEngine {
 
     /** Reads and decodes an artifact end to end without writing anything, to prove it is intact. */
     public boolean testRestore(BackupJob job, BackupRecord record, ProgressCallback progress) {
+        return test(job, record, RestoreTest.Method.READ, progress).passed();
+    }
+
+    /**
+     * Tests whether a backup restores, and says how it went instead of throwing.
+     *
+     * <p>{@link RestoreTest.Method#READ} reads the whole chain through as a dry run.
+     * {@link RestoreTest.Method#SCRATCH} restores it for real into the source's
+     * {@linkplain BackupSource#scratchTarget scratch target} and removes that again, whatever
+     * the outcome; a source without one is read through instead, and the result says
+     * {@code READ}. Either way the checksums are checked and no data the source backs up is
+     * touched. This records nothing and fires no event; {@code BackupManager} does both.
+     */
+    public RestoreTest test(BackupJob job, BackupRecord record, RestoreTest.Method method,
+                            ProgressCallback progress) {
+        ProgressCallback callback = progress != null ? progress : ProgressCallback.NOOP;
+        Instant testedAt = clock.instant();
+        long start = System.nanoTime();
+        BackupSource source = job.getSource();
+        RestoreTest.Method used = RestoreTest.Method.READ;
+        Path testDir = null;
+        String scratch = null;
         try {
-            RestoreOptions options = new RestoreOptions()
-                    .setDryRun(true)
-                    .setVerifyChecksum(true);
-            restore(job, record, options, progress, new AtomicBoolean(false));
-            return true;
-        } catch (RuntimeException e) {
-            log.warn("Test restore of {} failed: {}", record.getFileName(), e.toString());
-            return false;
+            RestoreOptions options = new RestoreOptions().setVerifyChecksum(true).setDryRun(true);
+            if (method == RestoreTest.Method.SCRATCH) {
+                testDir = Files.createTempDirectory(Files.createDirectories(workRoot), "restore-test-");
+                scratch = source.scratchTarget(testDir).filter(target -> !target.isBlank()).orElse(null);
+                if (scratch != null) {
+                    used = RestoreTest.Method.SCRATCH;
+                    options.setDryRun(false).setReplaceExisting(true).setTargetOverride(scratch);
+                    callback.report(job.getName(), BackupPhase.PREPARING,
+                            ProgressStep.RESTORING_TO_SCRATCH.with(scratch));
+                } else {
+                    log.info("The source of job '{}' has no scratch target, so its restore test reads "
+                            + "the backup through instead", job.getName());
+                }
+            }
+            run(job, record, options, callback, new AtomicBoolean(false), false);
+            callback.report(job.getName(), BackupPhase.DONE, ProgressStep.RESTORE_TEST_PASSED.with());
+            log.info("The restore test of {} for job '{}' passed ({})", record.getFileName(), job.getName(), used);
+            return RestoreTest.passed(testedAt, used, since(start));
+        } catch (RuntimeException | IOException e) {
+            log.warn("The restore test of {} for job '{}' failed ({}): {}",
+                    record.getFileName(), job.getName(), used, e.toString());
+            return RestoreTest.failed(testedAt, used, since(start), BackupEngine.rootMessage(e));
+        } finally {
+            if (scratch != null) {
+                try {
+                    source.dropScratchTarget(scratch);
+                } catch (Exception e) {
+                    log.error("Could not remove {}, which the restore test of job '{}' restored into; "
+                            + "remove it by hand: {}", scratch, job.getName(), e.toString());
+                }
+            }
+            FileNames.deleteQuietly(testDir);
         }
+    }
+
+    private static Duration since(long startNanos) {
+        return Duration.ofNanos(System.nanoTime() - startNanos);
     }
 
     /** Knobs for a restore run. */
