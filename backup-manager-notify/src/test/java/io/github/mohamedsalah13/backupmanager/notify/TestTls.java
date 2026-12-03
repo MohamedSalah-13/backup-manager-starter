@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -17,7 +18,8 @@ import java.util.concurrent.TimeUnit;
  */
 final class TestTls {
 
-    private static final char[] PASSWORD = "test-only".toCharArray();
+    /** Made for each run: the key store lives only until it is loaded. */
+    private static final char[] PASSWORD = UUID.randomUUID().toString().toCharArray();
     private static TestTls instance;
 
     final SSLContext server;

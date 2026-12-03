@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** The mail channel against a fake SMTP server, over STARTTLS, implicit TLS and plain text. */
 class EmailChannelTest {
 
-    private static final String PASSWORD = "s3cret-Pa55";
+    /** Made for each run, so no password is written in the source. */
+    private static final String PASSWORD = UUID.randomUUID().toString();
 
     private static Notification notification(String subject, String text) {
         return new Notification(NotificationEvent.FAILED, "erp", null, null, Instant.now(), "shop-1", subject, text);

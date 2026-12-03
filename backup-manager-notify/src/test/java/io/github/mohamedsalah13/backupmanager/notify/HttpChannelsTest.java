@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,7 +29,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class HttpChannelsTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final String TOKEN = "123456:ABC-secret-token";
+    /** Made for each run, so no token is written in the source. */
+    private static final String TOKEN = "123456:" + UUID.randomUUID();
 
     private HttpServer server;
     private final List<Request> requests = new CopyOnWriteArrayList<>();
