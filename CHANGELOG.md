@@ -18,8 +18,9 @@ All notable changes to this project are recorded here. The format follows
 - **A backup at shutdown.** `BackupJob.Builder.backupOnShutdown(maxWait)` asks for a backup as the
   application closes, and `BackupManager.backupOnShutdown()` takes it, waiting at most `maxWait`
   for each job; `backupOnShutdown(job, maxWait)` does the same for one job. A backup still going
-  then is stopped and recorded as failed, and a job already backing up is waited for instead of
-  being backed up twice. The Spring Boot starter takes these backups as the context closes; in
+  then is stopped and recorded as failed, and the call returns no later than ten seconds after
+  `maxWait` even when a destination hangs after the copy is stored. A job already backing up is
+  waited for instead of being backed up twice. The Spring Boot starter takes these backups as the context closes; in
   `application.yml` they are `backup-on-shutdown` and `shutdown-max-wait`
   ([#16](https://github.com/MohamedSalah-13/backup-manager-starter/issues/16)).
 - The scheduler books runs against the clock given to `BackupManager.Builder.clock`, and

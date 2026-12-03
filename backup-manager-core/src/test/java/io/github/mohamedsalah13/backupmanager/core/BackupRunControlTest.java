@@ -462,6 +462,28 @@ class BackupRunControlTest {
     }
 
     @Test
+    void aBackupAtShutdownStuckAfterItsCopyIsStoredDoesNotHoldUpClosing() throws Exception {
+        // The copy is stored and verified, then the destination hangs on the manifest: past the
+        // point where the run's deadline stops anything.
+        StallingManifests destination = new StallingManifests(temp.resolve("disk"));
+        start(job().destination(destination));
+        try {
+            long started = System.nanoTime();
+            Optional<BackupRecord> record = manager.backupOnShutdown(JOB, Duration.ofSeconds(1));
+            long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started);
+
+            assertThat(record).isEmpty();
+            assertThat(seconds).isGreaterThanOrEqualTo(10).isLessThan(20);
+            assertThat(destination.manifestStarted.getCount()).isZero();
+            assertThat(manager.history(JOB)).extracting(BackupRecord::getStatus)
+                    .containsExactly(BackupStatus.SUCCESS);
+        } finally {
+            destination.release();
+        }
+        waitUntil(() -> !manager.isRunning(JOB));
+    }
+
+    @Test
     void closingBacksUpOnlyTheJobsThatAskForIt() {
         manager = BackupManager.builder()
                 .storageRoot(temp.resolve("mgr"))
@@ -689,6 +711,66 @@ class BackupRunControlTest {
         void releaseEverything() {
             releaseDumps();
             releaseRestores();
+        }
+    }
+
+    /** A local folder that stores artifacts but hangs on a manifest until released. */
+    static final class StallingManifests implements StorageProvider {
+
+        final CountDownLatch manifestStarted = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+        private final LocalStorageProvider disk;
+
+        StallingManifests(Path folder) {
+            this.disk = new LocalStorageProvider("stalling", folder);
+        }
+
+        void release() {
+            released.countDown();
+        }
+
+        @Override
+        public String name() {
+            return disk.name();
+        }
+
+        @Override
+        public void init() throws IOException {
+            disk.init();
+        }
+
+        @Override
+        public String store(Path localFile, String remotePath, ProgressCallback progress) throws IOException {
+            if (BackupManifest.isManifest(remotePath)) {
+                manifestStarted.countDown();
+                try {
+                    released.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("interrupted while storing the manifest", e);
+                }
+            }
+            return disk.store(localFile, remotePath, progress);
+        }
+
+        @Override
+        public void fetch(String remotePath, Path localTarget, ProgressCallback progress) throws IOException {
+            disk.fetch(remotePath, localTarget, progress);
+        }
+
+        @Override
+        public boolean exists(String remotePath) throws IOException {
+            return disk.exists(remotePath);
+        }
+
+        @Override
+        public void delete(String remotePath) throws IOException {
+            disk.delete(remotePath);
+        }
+
+        @Override
+        public List<RemoteEntry> list(String prefix) throws IOException {
+            return disk.list(prefix);
         }
     }
 

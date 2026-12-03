@@ -224,10 +224,13 @@ when a job is scheduled while running, never after a run. "Missed" is
 catch-up and the regular next run is booked, so a catch-up never adds a second run, and a lookup
 that throws books the regular run. The first run of a fixed interval waits `firstDelay()`.
 
-**`backupOnShutdown` is bounded by the watchdog, not by a timer around the call.** The wait goes
-into `BackupEngine.run(..., runLimit)` and `RunWatchdog` applies the shorter of it and the job's
-timeout, so a shutdown backup is stopped the way an overrunning one is and its message says which
-limit it hit. A job that is busy is not backed up again: the call waits on the running
+**`backupOnShutdown` is bounded twice.** The wait goes into `BackupEngine.run(..., runLimit)` and
+`RunWatchdog` applies the shorter of it and the job's timeout, so a shutdown backup is stopped the
+way an overrunning one is and its message says which limit it hit. But the watchdog is disarmed
+after verification, so publishing the manifests and retention have no deadline: the run therefore
+goes on a daemon thread of its own, and the call waits for it at most `maxWait` plus
+`SHUTDOWN_STOP_GRACE` (10 s), then returns empty and leaves it. Do not move the run back onto the
+calling thread. A job that is busy is not backed up again: the call waits on the running
 `Activity`'s `done` future, completed in `release`, and never cancels a run that is not its own.
 The Spring starter calls `backupOnShutdown()` on `ContextClosedEvent`, but only for its own
 context: a child context, such as Actuator's on a management port, publishes its closing to the

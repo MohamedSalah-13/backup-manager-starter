@@ -297,8 +297,10 @@ settings cover that:
   fire anyway, no second run is added.
 - **`backupOnShutdown(maxWait)` on the job.** `manager.backupOnShutdown()` backs up every job that
   has it, waiting at most that long for each. A backup still going then is stopped and recorded as
-  failed. A job already backing up, say with its catch-up, is waited for instead of being backed
-  up twice.
+  failed, and closing never waits more than ten seconds past that: a backup that has not ended by
+  then, say because a destination hangs while its manifest is written, is left to finish in the
+  background. A job already backing up, say with its catch-up, is waited for instead of being
+  backed up twice.
 
 `backupOnShutdown()` blocks until the backups end, so call it off the JavaFX application thread
 while the window is showing:
@@ -681,7 +683,7 @@ readable.
 
 ## Tests
 
-314 tests, including:
+315 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -699,8 +701,9 @@ readable.
 - Catching up: a daily run missed while the application was closed and one that was not, a
   manual backup since the due time, a failed last run, a catch-up the schedule would beat, a
   fixed interval, and a catalog that cannot be read
-- A backup at shutdown stopped when its wait runs out, a busy job waited for rather than backed
-  up twice, and a Spring context closing, but not a child context of it
+- A backup at shutdown stopped when its wait runs out, one stuck on a destination after its copy
+  is stored no longer holding up closing, a busy job waited for rather than backed up twice, and a
+  Spring context closing, but not a child context of it
 - Retention with incremental chains: the base of a kept backup survives, and a finished chain is
   pruned as a whole
 - File backups with a file locked by a real Windows lock, a file that shrinks, grows or fails
