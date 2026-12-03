@@ -1,2 +1,4 @@
 io.github.mohamedsalah13.backupmanager.spring.BackupAutoConfiguration
 io.github.mohamedsalah13.backupmanager.spring.actuate.BackupActuatorAutoConfiguration
+io.github.mohamedsalah13.backupmanager.spring.notify.BackupNotificationAutoConfiguration
+io.github.mohamedsalah13.backupmanager.spring.notify.BackupNotificationModuleGuard

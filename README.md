@@ -62,6 +62,12 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 - `testRestore` reads and decodes a backup end to end without writing anything
 - The catalog can be rebuilt from a destination alone, after the machine that held it is lost
 
+**Notifications**
+- Told when a backup fails, is stored only in part, works again after failing, or has not
+  succeeded for longer than it should, including a job that has stopped running at all
+- Through a webhook (full JSON, or the one text field Slack, Discord or Google Chat expect), a
+  Telegram bot, or SMTP mail over STARTTLS or TLS, with nothing but the JDK; in English or Arabic
+
 **Integrations**
 - Spring Boot starter: auto-configuration, YAML binding, health indicator and Actuator endpoint
 - JavaFX: dashboard, history and schedule-editor panes, plus bindable progress properties, in
@@ -132,6 +138,7 @@ Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
 | `backup-manager-storage-s3` | S3 and compatible services | AWS SDK |
 | `backup-manager-storage-gdrive` | Google Drive | Google API Client |
 | `backup-manager-storage-dropbox` | Dropbox | Dropbox SDK |
+| `backup-manager-notify` | Notifications: webhook, Telegram, SMTP mail | None (the JDK) |
 | `backup-manager-spring-boot-starter` | Auto-configuration + `application.yml` + Actuator | Spring Boot |
 | `backup-manager-javafx` | Ready-made screens | JavaFX (`provided`) |
 
@@ -460,6 +467,81 @@ With `spring-boot-actuator` on the classpath:
 > The endpoint triggers backups, so expose it only on a protected management port.
 > Restore is deliberately not available over HTTP.
 
+### Notifications
+
+A backup that fails silently is how data gets lost. Add `backup-manager-notify` and say where to
+send word of it:
+
+```xml
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-notify</artifactId>
+    <version>0.3.0</version>
+</dependency>
+```
+
+```yaml
+backup:
+  notifications:
+    stale-after: 26h                  # a daily job that missed a day
+    locale: ar                        # the messages in Arabic; the machine's language by default
+    origin: Branch 3                  # names the machine in every message; its host name by default
+    telegram:
+      bot-token: ${TELEGRAM_BOT_TOKEN}
+      chat-id: "123456789"
+    email:
+      host: smtp.example.com          # port 587 and STARTTLS by default
+      username: backups@example.com
+      password: ${SMTP_PASSWORD}
+      from: backups@example.com
+      to: [it@example.com]
+    webhook:
+      url: ${BACKUP_WEBHOOK_URL}
+      text-field: content             # Discord; "text" for Slack or Google Chat; unset for full JSON
+    jobs:
+      archive:
+        stale-after: 0                # never reported stale
+```
+
+Four events are sent, all of them unless `events: [failed, stale]` picks some:
+
+| Event | When |
+|---|---|
+| `failed` | A run failed, or stopped at its timeout |
+| `partial` | A run was stored on some destinations only; the message names the ones that refused |
+| `recovered` | A run succeeded after the one before it had not, judged from the catalog, so across restarts too |
+| `stale` | A job has had no successful backup for longer than `stale-after`, checked every 15 minutes |
+
+A job that never runs fires no event, which is why staleness is checked on a timer of its own. A
+stale job is reported once, and again only after it has had a good backup and gone stale anew.
+
+Sending happens on a thread of its own: a slow or broken channel never holds up or fails a backup.
+One that fails is tried once more a minute later, then logged. Without the module, a configured
+channel stops the application with the dependency to add, rather than leaving it silent.
+
+Without Spring, build it yourself, and close it before the manager:
+
+```java
+BackupNotifier notifier = BackupNotifier.builder(manager)
+        .channel(new TelegramChannel(System.getenv("TELEGRAM_BOT_TOKEN"), "123456789"))
+        .channel(EmailChannel.builder()
+                .host("smtp.example.com")
+                .credentials("backups@example.com", System.getenv("SMTP_PASSWORD"))
+                .from("backups@example.com")
+                .to("it@example.com")
+                .build())
+        .staleAfter(Duration.ofHours(26))
+        .locale(Locale.forLanguageTag("ar"))
+        .build();
+notifier.start();
+
+notifier.sendTest();   // one message through every channel, and how each went
+```
+
+Keep tokens, passwords and webhook URLs in environment variables. None of them appears in a log
+line or an error. Mail is sent only over an encrypted connection to a server whose certificate
+matches its name, unless `security: none` is asked for, for a relay on the same network.
+
 ### Backup types
 
 | Type | Content | Restore |
@@ -712,7 +794,7 @@ readable.
 
 ## Tests
 
-339 tests, including:
+383 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -757,6 +839,11 @@ readable.
   handler for each outcome, and cancel
 - The panes in Arabic: right to left with the cron field and the time of day left to right,
   every text translated with the same arguments, and dates and sizes in Arabic-Indic digits
+- Notifications: mail through a real SMTP conversation over STARTTLS and implicit TLS, with a
+  server whose certificate names another host refused and no password in any error; a webhook
+  and Telegram against a local HTTP server; a recovery noticed although retention had already
+  deleted the failed run, a stale job reported once, and a channel that hangs holding up no
+  backup
 
 ```bash
 mvn test
@@ -841,11 +928,9 @@ These come from a code review and are tracked as issues.
 
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **Robustness:** encryption format v2.
-2. **Release readiness:** a first published release.
-3. **End-user product:** failure and staleness notifications, scheduled restore tests, a
-   standalone restore tool, a settings screen.
-4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
+1. **Release readiness:** publishing to Maven Central; releases are on JitPack until then.
+2. **End-user product:** scheduled restore tests, a standalone restore tool, a settings screen.
+3. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
 
 ## License
 

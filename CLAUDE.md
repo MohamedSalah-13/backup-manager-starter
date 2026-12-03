@@ -53,6 +53,7 @@ backup-manager-core                 ← engine + SPI + local storage. No heavy d
 backup-manager-db-mysql             ← MySQL/MariaDB source
 backup-manager-db-file              ← SQLite / H2 / Derby sources
 backup-manager-storage-{s3,gdrive,dropbox}
+backup-manager-notify               ← notifications: webhook, Telegram, SMTP; the JDK only
 backup-manager-spring-boot-starter  ← auto-config, YAML binding, Actuator
 backup-manager-javafx               ← UI panes; JavaFX is `provided` scope
 ```
@@ -242,6 +243,20 @@ success; `FxBackupService` did. It reads the record's status, and each of its op
 `Operation` that ends once (`inFlight`, then `running`), when `call` returns or, if the thread
 never reached `call`, on the cancel itself.
 
+**A notification never holds up a backup.** `BackupNotifier` sends on one daemon thread of its
+own, so a channel that hangs delays the next notification, never a run, and a failed send is
+tried once more after `retryDelay`. `recovered` compares a success with the run before it, and
+that is read from the catalog in `onStarted`, not `onCompleted`: the engine applies retention
+before it calls `onCompleted`, and retention deletes failed runs older than the oldest good one
+it keeps, so with `keepLast(1)` the failure is already gone. `stale` has no event to hang on, a
+job that stopped running fires nothing, so a timer reads `manager.latest(job)` and reports a job
+once for each last run. The notifier is not a `BackupListener` itself: the starter collects every
+`BackupListener` bean into the `BackupManager` the notifier needs, which would be a cycle, so
+`start()` adds an inner one. No channel puts a secret in a log or an error: the webhook names
+only its scheme and host, Telegram strips the token, and SMTP never repeats the password. Mail
+refuses a server that does not offer the STARTTLS it was asked for, and checks the certificate's
+host name.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
@@ -284,6 +299,10 @@ a nested support class (`BackupJobFactory.MySqlSupport` and friends), loaded on 
 use. `OptionalModuleAbsenceTest` enforces this by scanning the outer class file's constant
 pool; classloader-based versions of that test were vacuous and the test comments explain why.
 
+The notifications follow the same rule another way: `BackupNotificationAutoConfiguration` is
+conditional on the notifier's class *by name*, and `BackupNotificationModuleGuard`, conditional
+on its absence, plays `requireModule`'s part when `backup.notifications` names a channel.
+
 Related: `enabled: false` on a properties job means the job is *not created at all*, so a
 cloud job can sit in the file until its credentials exist without dragging the SDK onto the
 classpath. A job that should exist but never fire on its own is enabled with no schedule.
@@ -313,6 +332,12 @@ Drive against `FakeDrive`, a `MockHttpTransport`. The fakes answer the HTTP call
 so they check what the provider sends (paths, chunk sizes, query escaping) and can fail a given
 call (`failNext`); they follow the services' documentation, so a change on Dropbox's or
 Google's side does not show up here.
+
+The mail channel is tested against `FakeSmtpServer`, which speaks enough SMTP to take a message
+over STARTTLS or implicit TLS and records what it was sent. `TestTls` makes its certificate with
+`keytool` when the tests run, for `localhost` only, so the repository holds no key and connecting
+to `127.0.0.1` shows that a name mismatch is refused. `BackupNotifierTest` drives a real engine
+with a `MutableClock`; `awaitQueued()` and `checkStaleness()` run the notifier's work at once.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
 

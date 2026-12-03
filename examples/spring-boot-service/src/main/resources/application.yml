@@ -39,6 +39,16 @@ backup:
     # fails. A job that silently stopped running is the failure nobody notices.
     stale-after: 25h
 
+  notifications:
+    # Off until one of these is set; then a failed or partial backup, the first good one after
+    # a failure, and a job with no good backup for 26 hours are reported there.
+    stale-after: 26h
+    webhook:
+      url: ${BACKUP_WEBHOOK_URL:}
+    telegram:
+      bot-token: ${TELEGRAM_BOT_TOKEN:}
+      chat-id: ${TELEGRAM_CHAT_ID:}
+
   jobs:
 
     # --- the application's own database -----------------------------------

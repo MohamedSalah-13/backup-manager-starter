@@ -38,6 +38,17 @@ All notable changes to this project are recorded here. The format follows
   `ProgressMessage` in new `report` methods; the ones taking text remain, for sources and
   destinations outside the library
   ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
+- **Notifications**, in the new module `backup-manager-notify`. A `BackupNotifier` tells a
+  webhook, a Telegram chat or an e-mail address when a backup fails, is stored on only some of
+  its destinations, succeeds again after a failure, or when a job has had no successful backup
+  for longer than its `staleAfter`, which also catches a job that stopped running. The channels
+  use the JDK alone: the webhook sends the full JSON or the one text field a chat service takes,
+  and mail goes over STARTTLS or TLS to a server whose certificate matches its name. Messages are
+  in English or Arabic. Sending happens on a thread of its own, so a slow channel delays no
+  backup, and a failed send is tried once more. The Spring Boot starter builds it from
+  `backup.notifications`, and stops the application naming the dependency to add when a channel
+  is configured without the module
+  ([#17](https://github.com/MohamedSalah-13/backup-manager-starter/issues/17)).
 
 ### Changed
 

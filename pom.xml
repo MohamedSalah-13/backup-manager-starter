@@ -28,6 +28,7 @@
         <module>backup-manager-storage-s3</module>
         <module>backup-manager-storage-gdrive</module>
         <module>backup-manager-storage-dropbox</module>
+        <module>backup-manager-notify</module>
         <module>backup-manager-spring-boot-starter</module>
         <module>backup-manager-javafx</module>
         <!-- Kept in the reactor so the samples cannot drift out of sync with the API. -->
@@ -95,6 +96,11 @@
             <dependency>
                 <groupId>io.github.mohamedsalah13</groupId>
                 <artifactId>backup-manager-storage-dropbox</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.mohamedsalah13</groupId>
+                <artifactId>backup-manager-notify</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
