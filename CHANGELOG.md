@@ -96,6 +96,10 @@ All notable changes to this project are recorded here. The format follows
   names by its JDBC URL, such as `jdbc:h2:file:/data/copy`, and refuses a target that is not one.
 - **H2:** testing a `NATIVE_ZIP` backup always failed, because such a backup cannot be restored
   while the database is open. A test now reads the archive through, checking every file in it.
+- With two jobs or more, "All jobs" in `BackupHistoryPane` lost every other job's backups as soon
+  as one job finished a run, until Refresh. `FxBackupService.refreshHistory(jobName)` reloaded
+  the whole history with that job's backups alone; it now replaces only that job's, and
+  `refreshHistory()` still reloads all of them.
 
 ## [0.3.0] - 2026-12-03
 

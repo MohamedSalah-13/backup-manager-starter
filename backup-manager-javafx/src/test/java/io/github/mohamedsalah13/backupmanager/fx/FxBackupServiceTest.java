@@ -236,6 +236,35 @@ class FxBackupServiceTest {
     }
 
     @Test
+    void aRunOfOneJobLeavesTheOtherJobsInTheHistory() throws Exception {
+        // "All jobs" in the history pane is this list unfiltered: a run that reloaded it with
+        // its own job's backups alone hid every other job's until the user pressed Refresh.
+        manager.registerJob(BackupJob.builder("crm")
+                .source(new GatedSource())
+                .destination(new LocalStorageProvider("disk", temp.resolve("backups")))
+                .maxRetries(0)
+                .build());
+        BackupRecord other = manager.backupNow("crm", BackupType.FULL, ProgressCallback.NOOP);
+        BackupRecord first = manager.backupNow(JOB, BackupType.FULL, ProgressCallback.NOOP);
+        onFx(() -> {
+            service.refreshHistory();
+            return null;
+        });
+        waitFor(() -> historyIds().containsAll(List.of(other.getId(), first.getId())));
+
+        // Artifact names carry whole seconds, so the same job's next backup waits for the next one.
+        Thread.sleep(1100);
+        // As a schedule would: straight through the manager, which the service only listens to.
+        BackupRecord second = manager.backupNow(JOB, BackupType.FULL, ProgressCallback.NOOP);
+        waitFor(() -> historyIds().contains(second.getId()));
+
+        assertThat(historyIds())
+                .containsExactlyInAnyOrder(second.getId(), first.getId(), other.getId())
+                .as("newest first, as the catalog lists them").startsWith(second.getId());
+        assertThat(offFxThread).isEmpty();
+    }
+
+    @Test
     void thePanesBuildAndTheHistoryTableShowsTheBackups() throws Exception {
         BackupRecord record = backup().succeeded.get(20, TimeUnit.SECONDS);
 
@@ -298,6 +327,10 @@ class FxBackupServiceTest {
         Outcome outcome = new Outcome();
         outcome.task = onFx(() -> service.backup(JOB, null, outcome.succeeded::complete, outcome.failed::complete));
         return outcome;
+    }
+
+    private List<String> historyIds() throws Exception {
+        return onFx(() -> service.getHistory().stream().map(BackupRecord::getId).toList());
     }
 
     private static final class Outcome {
