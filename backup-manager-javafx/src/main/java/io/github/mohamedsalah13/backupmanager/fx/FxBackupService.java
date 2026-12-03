@@ -21,6 +21,8 @@ import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.concurrent.Task;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -34,6 +36,10 @@ import java.util.function.Consumer;
  * without thinking about threads at all.
  */
 public class FxBackupService {
+
+    /** The catalog's order, which a job's reload keeps. */
+    private static final Comparator<BackupRecord> NEWEST_FIRST =
+            Comparator.comparing(BackupRecord::getStartedAt).reversed();
 
     private final BackupManager manager;
     private final BackupMessages messages;
@@ -246,16 +252,34 @@ public class FxBackupService {
         runOnFxThread(() -> statusMessage.set(messages.text("service.cancelling")));
     }
 
-    /** Reloads the history list from the catalog. Safe to call from any thread. */
+    /**
+     * Reloads one job's backups in the history list from the catalog, and leaves every other
+     * job's as they are: the list holds all jobs, and a pane filters it. With no job, reloads
+     * the whole list. Safe to call from any thread.
+     */
     public void refreshHistory(String jobName) {
-        List<BackupRecord> records = jobName == null || jobName.isBlank()
-                ? manager.allHistory()
-                : manager.history(jobName);
-        runOnFxThread(() -> history.setAll(records));
+        if (jobName == null || jobName.isBlank()) {
+            refreshHistory();
+            return;
+        }
+        List<BackupRecord> records = manager.history(jobName);
+        runOnFxThread(() -> {
+            List<BackupRecord> merged = new ArrayList<>(history.size() + records.size());
+            for (BackupRecord record : history) {
+                if (!jobName.equals(record.getJobName())) {
+                    merged.add(record);
+                }
+            }
+            merged.addAll(records);
+            merged.sort(NEWEST_FIRST);
+            history.setAll(merged);
+        });
     }
 
+    /** Reloads the whole history list from the catalog. Safe to call from any thread. */
     public void refreshHistory() {
-        refreshHistory(null);
+        List<BackupRecord> records = manager.allHistory();
+        runOnFxThread(() -> history.setAll(records));
     }
 
     // ---------------------------------------------------------------- helpers
