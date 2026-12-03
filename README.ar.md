@@ -61,6 +61,12 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 - `testRestore` يقرأ النسخة ويفكها كاملة بدون كتابة أي شيء
 - الفهرس يُعاد بناؤه من الوجهة وحدها، بعد فقد الجهاز الذي كان يحمله
 
+**التنبيهات**
+- تنبيه عندما تفشل نسخة، أو تُحفظ جزئيًا، أو تعود للعمل بعد فشل، أو حين لا تنجح أي نسخة لمدة
+  أطول مما يجب، ومن ذلك مهمة توقفت عن العمل أصلًا
+- عبر webhook (JSON كامل، أو حقل النص الوحيد الذي تنتظره Slack أو Discord أو Google Chat)، أو
+  بوت Telegram، أو بريد SMTP عبر STARTTLS أو TLS، بالـ JDK وحده؛ بالإنجليزية أو بالعربية
+
 **التكامل**
 - Spring Boot starter: ضبط تلقائي، ربط YAML، مؤشر صحة ونقطة نهاية Actuator
 - JavaFX: شاشات نظرة عامة وسجل ومحرر جدولة، وخصائص تقدم قابلة للربط، بالإنجليزية أو بالعربية
@@ -126,6 +132,7 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 | `backup-manager-storage-s3` | S3 وأي خدمة متوافقة | AWS SDK |
 | `backup-manager-storage-gdrive` | Google Drive | Google API Client |
 | `backup-manager-storage-dropbox` | Dropbox | Dropbox SDK |
+| `backup-manager-notify` | التنبيهات: webhook وTelegram وبريد SMTP | لا شيء (الـ JDK) |
 | `backup-manager-spring-boot-starter` | ضبط تلقائي + `application.yml` + Actuator | Spring Boot |
 | `backup-manager-javafx` | شاشات جاهزة | JavaFX (`provided`) |
 
@@ -514,6 +521,89 @@ public class ReportService {
 > نقطة النهاية تُشغّل نسخاً احتياطية، فاعرضها على منفذ إدارة محمي فقط.
 > الاستعادة غير متاحة عبر HTTP عمداً.
 
+### التنبيهات
+
+النسخة الاحتياطية التي تفشل بصمت هي الطريق المعتاد لضياع البيانات. أضف `backup-manager-notify`
+وحدّد أين يُرسَل الخبر:
+
+<div dir="ltr">
+
+```xml
+<dependency>
+    <groupId>com.github.MohamedSalah-13.backup-manager-starter</groupId>
+    <artifactId>backup-manager-notify</artifactId>
+    <version>0.3.0</version>
+</dependency>
+```
+
+```yaml
+backup:
+  notifications:
+    stale-after: 26h                  # a daily job that missed a day
+    locale: ar                        # the messages in Arabic; the machine's language by default
+    origin: Branch 3                  # names the machine in every message; its host name by default
+    telegram:
+      bot-token: ${TELEGRAM_BOT_TOKEN}
+      chat-id: "123456789"
+    email:
+      host: smtp.example.com          # port 587 and STARTTLS by default
+      username: backups@example.com
+      password: ${SMTP_PASSWORD}
+      from: backups@example.com
+      to: [it@example.com]
+    webhook:
+      url: ${BACKUP_WEBHOOK_URL}
+      text-field: content             # Discord; "text" for Slack or Google Chat; unset for full JSON
+    jobs:
+      archive:
+        stale-after: 0                # never reported stale
+```
+
+</div>
+
+تُرسَل أربعة أحداث، كلها ما لم تختر `events: [failed, stale]` بعضها:
+
+| الحدث | متى |
+|---|---|
+| `failed` | فشل تشغيل، أو أوقفته مهلته |
+| `partial` | حُفظ التشغيل على بعض الوجهات فقط؛ والرسالة تسمّي الوجهات التي رفضته |
+| `recovered` | نجح تشغيل بعد تشغيل سابق لم ينجح، والحكم من الفهرس، فيصح بعد إعادة التشغيل أيضًا |
+| `stale` | لم تنجح أي نسخة للمهمة لمدة أطول من `stale-after`، ويُفحص ذلك كل 15 دقيقة |
+
+المهمة التي لا تعمل أصلًا لا تُطلق أي حدث، ولهذا يُفحص التقادم بمؤقت خاص به. وتُبلَّغ المهمة
+المتقادمة مرة واحدة، ثم لا تُبلَّغ ثانية إلا بعد أن تنجح لها نسخة ثم تتقادم من جديد.
+
+الإرسال يتم على خيط مستقل: القناة البطيئة أو المعطلة لا تؤخر أي نسخة ولا تُفشلها. والقناة التي
+تفشل تُجرَّب مرة أخرى بعد دقيقة، ثم يُسجَّل الفشل. وبدون الموديول، القناة المضبوطة توقف التطبيق
+وتذكر التبعية الواجب إضافتها، بدل أن تبقى صامتة.
+
+بدون Spring ابنِه بنفسك، وأغلقه قبل الـ manager:
+
+<div dir="ltr">
+
+```java
+BackupNotifier notifier = BackupNotifier.builder(manager)
+        .channel(new TelegramChannel(System.getenv("TELEGRAM_BOT_TOKEN"), "123456789"))
+        .channel(EmailChannel.builder()
+                .host("smtp.example.com")
+                .credentials("backups@example.com", System.getenv("SMTP_PASSWORD"))
+                .from("backups@example.com")
+                .to("it@example.com")
+                .build())
+        .staleAfter(Duration.ofHours(26))
+        .locale(Locale.forLanguageTag("ar"))
+        .build();
+notifier.start();
+
+notifier.sendTest();   // one message through every channel, and how each went
+```
+
+</div>
+
+احتفظ بالـ tokens وكلمات المرور وروابط الـ webhook في متغيرات البيئة، ولا يظهر أي منها في سطر
+log أو رسالة خطأ. ولا يُرسَل البريد إلا عبر اتصال مشفّر بخادم تطابق شهادته اسمه، إلا إذا طُلب
+`security: none` لخادم ترحيل على نفس الشبكة.
+
 ### أنواع النسخ
 
 | النوع | المحتوى | الاستعادة |
@@ -771,7 +861,7 @@ try (Connection connection = open();
 
 ## الاختبارات
 
-339 اختباراً، منها:
+384 اختباراً، منها:
 - دورة تشفير كاملة على 5 ميجابايت، كلمة مرور خاطئة، عبث بالبايتات، عبث بالترويسة، ملف مبتور
 - ملف بُتر عند حد chunk مع نهاية مزوّرة، ونسخة فارغة بكلمة مرور خاطئة، وملفات بالصيغة 1 كتبها
   0.1.0 وما زالت تُفك
@@ -811,6 +901,10 @@ try (Connection connection = open();
   نتيجة، والإلغاء
 - الشاشات بالعربية: من اليمين إلى اليسار مع بقاء حقل cron ووقت اليوم من اليسار إلى اليمين، وكل
   نص مترجم بنفس المعاملات، والتواريخ والأحجام بالأرقام العربية
+- التنبيهات: بريد عبر محادثة SMTP حقيقية بـ STARTTLS وبـ TLS مباشر، مع رفض خادم شهادته باسم
+  خادم آخر، ودون كلمة المرور في أي رسالة خطأ؛ وwebhook وTelegram أمام خادم HTTP محلي؛ وعودة
+  للعمل تُلاحَظ رغم أن الاحتفاظ حذف التشغيل الفاشل، ومهمة متقادمة تُبلَّغ مرة واحدة، وقناة معلّقة
+  لا تؤخر أي نسخة
 
 <div dir="ltr">
 
@@ -903,11 +997,9 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 
 الخطة الكاملة في [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
-1. **المتانة:** صيغة تشفير v2.
-2. **جاهزية النشر:** أول إصدار منشور.
-3. **منتج للمستخدم النهائي:** تنبيهات عند الفشل والتقادم، اختبار استعادة دوري، أداة استعادة
-   مستقلة، شاشة إعدادات.
-4. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.
+1. **جاهزية النشر:** النشر على Maven Central؛ والإصدارات على JitPack حتى ذلك الحين.
+2. **منتج للمستخدم النهائي:** اختبار استعادة دوري، أداة استعادة مستقلة، شاشة إعدادات.
+3. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.
 
 ## الترخيص
 

@@ -1,15 +1,17 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-03
-- **Commit:** 184bd20 (main)
-- **Summary:** 19 done · 0 in progress · 8 remaining
+- **Commit:** e11a806 (feat/17-notifications, with #17 on top, not yet committed)
+- **Summary:** 20 done · 0 in progress · 8 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
-are complete: issues #1 to #14 are all closed. Phase 4 is under way: #16 and #15 are done, the
-other four are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
-0.4.0-SNAPSHOT, and neither #16 nor #15 is in a release yet. Tests were not run for this review.
-The CI run of #47, the same tree as 184bd20, passed on Ubuntu (339 tests, 2 skipped) and Windows
-(332, 34 skipped), and so did the run on `main` itself.
+are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
+#15 and #16. Phase 4 is under way: #16 and #15 are merged, #17 is done on its branch, and #23,
+#18 and #19 are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
+0.4.0-SNAPSHOT, and none of #15, #16 or #17 is in a release yet. Publishing to Maven Central is
+now a goal of its own. A full local build of this branch on Windows passed: 377 tests, 34 of
+them skipped, without the 7 S3 tests; the MySQL, MariaDB and S3 tests need Docker, which CI on
+Ubuntu has.
 
 ## Done
 
@@ -55,13 +57,20 @@ The CI run of #47, the same tree as 184bd20, passed on Ubuntu (339 tests, 2 skip
   their language while the English `detail` stays as it was. Tested headless on Monocle, not
   viewed in a real window — `fx/BackupMessages.java`, `fx/messages_ar.properties`,
   `core/model/ProgressStep.java`, #15 #47
+- [x] Notifications when a backup fails, is stored only in part, succeeds again after a failure,
+  or when a job has had no good backup for too long: a webhook (full JSON or a chat service's
+  text field), a Telegram bot, mail over STARTTLS or TLS; the JDK only, English and Arabic, sent
+  off the run's thread and retried once; the starter builds it from `backup.notifications` and
+  names the module when it is missing. Tested against a local SMTP server and HTTP server, not
+  against Telegram, Slack or a real mail provider — `backup-manager-notify/`,
+  `spring/notify/BackupNotificationAutoConfiguration.java`, #17
 
 ### Security
 - [x] Passwords never on a command line; the options file is owner-only on Windows and its
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 339 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 384 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -73,9 +82,14 @@ The CI run of #47, the same tree as 184bd20, passed on Ubuntu (339 tests, 2 skip
 
 ## Remaining
 
+Release:
+- [ ] Publish to Maven Central — the owner's goal (2026-12-03), now first in the README roadmap.
+  Releases go through JitPack until then. Needs the `io.github.mohamedsalah13` namespace
+  verified with Sonatype (the account is `MohamedSalah-13`, see CLAUDE.md "Coordinates"), signed
+  artifacts, javadoc jars beside the existing sources jars, and the `developers` and `scm`
+  sections Central requires (the root `pom.xml` has a licence but neither of these)
+
 Phase 4 of #24, for the end user:
-- [ ] Ready-made notifications on failure or stale backups: mail, Telegram, webhook — #17
-  (`BackupListener` is the extension point; no notifier ships)
 - [ ] Scheduled automatic restore test with a report — #23 (`testRestore` exists, run by hand only)
 - [ ] Standalone restore tool: the backup file and the password only — #18
 - [ ] JavaFX settings screen: destination, encryption, connection test — #19
@@ -90,16 +104,11 @@ Known limitation with no issue:
   README "Known limitations" (`RestoreEngine` does not use `RunWatchdog`)
 
 ## Open questions
-- Is Maven Central still a goal? The README roadmap lists "a first published release" while
-  0.1.0 and 0.2.0 are out through JitPack (#11 closed), and "encryption format v2", done in
-  0.2.0, is still listed under Robustness.
 - Should the restore timeout get its own issue? The README says every known limitation is
   tracked as one, and this one is not.
 - Can Google Drive service accounts store backups in a regular folder? They have no storage
   quota of their own, so uploads may need a Shared Drive (`supportsAllDrives`). Not verified
   against the real service.
-- The checkboxes of #24 are still unticked for phases 1 to 3 and for #16 and #15, although every
-  one of those issues is closed.
 - Do the Arabic panes look right in a real window: the font, joined letters, alignment? Only the
   headless tests have run them; `examples/README.md` gives the command for the desktop example
   in Arabic.
@@ -115,3 +124,10 @@ Known limitation with no issue:
 - 2026-12-03 (184bd20): #15 done (#47): the JavaFX panes in Arabic, right to left, and progress
   that names its step; 339 tests. The previous update of this file merged as #46. 8 remaining;
   a new open question on checking the Arabic panes in a real window.
+- 2026-12-03 (e11a806): No code changes since 184bd20; only this file changed (#48). Remaining
+  items and open questions unchanged; #24's checkboxes are still all unticked.
+- 2026-12-03 (e11a806, feat/17-notifications): #17 done on its branch: the module
+  `backup-manager-notify` and `backup.notifications` in the starter; 384 tests. #24's
+  checkboxes ticked for #1–#16. Maven Central answered as a goal: added to Remaining and to the
+  README roadmap, which no longer lists encryption v2 (done in 0.2.0). Two open questions
+  closed; 8 remaining.

@@ -27,6 +27,11 @@
             <artifactId>backup-manager-db-file</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <dependency>
+            <groupId>io.github.mohamedsalah13</groupId>
+            <artifactId>backup-manager-notify</artifactId>
+            <version>${project.version}</version>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

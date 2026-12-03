@@ -98,6 +98,7 @@ curl -X POST "http://localhost:8080/api/backups/records/$REC/restore?confirm=tru
 - تشفير من متغيّر بيئة: `BACKUP_PASSWORD`؛ اتركه فارغاً فتُكتب النسخ بلا تشفير
 - منطقة زمنية مثبَّتة على الـ cron، فنقل الخادم لا يزيح الموعد
 - `stale-after: 25h` — الصحة تصبح `DOWN` إذا توقّفت النسخ بصمت، لا عند الفشل فقط
+- تنبيهات تبقى مطفأة حتى تضبط `BACKUP_WEBHOOK_URL`، أو `TELEGRAM_BOT_TOKEN` و`TELEGRAM_CHAT_ID`
 - مهمة S3 بـ `enabled: false`: مكتوبة بالكامل وجاهزة، ولا تفرض تبعية AWS SDK إطلاقاً
 
 ---
