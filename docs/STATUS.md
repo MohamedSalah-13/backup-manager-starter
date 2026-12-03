@@ -1,17 +1,17 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-03
-- **Commit:** e11a806 (feat/17-notifications, with #17 on top, not yet committed)
-- **Summary:** 20 done · 0 in progress · 8 remaining
+- **Commit:** 84a723e (feat/23-scheduled-restore-test, with #23 on top, not yet committed)
+- **Summary:** 21 done · 0 in progress · 7 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
 are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
-#15 and #16. Phase 4 is under way: #16 and #15 are merged, #17 is done on its branch, and #23,
+#15 to #17. Phase 4 is under way: #16, #15 and #17 are merged, #23 is done on its branch, and
 #18 and #19 are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
-0.4.0-SNAPSHOT, and none of #15, #16 or #17 is in a release yet. Publishing to Maven Central is
-now a goal of its own. A full local build of this branch on Windows passed: 377 tests, 34 of
-them skipped, without the 7 S3 tests; the MySQL, MariaDB and S3 tests need Docker, which CI on
-Ubuntu has.
+0.4.0-SNAPSHOT, and none of #15, #16, #17 or #23 is in a release yet. Publishing to Maven
+Central is a goal of its own. A full local build of this branch on Windows passed: 402 tests,
+38 of them skipped, without the 7 S3 tests; the MySQL, MariaDB and S3 tests need Docker,
+which CI on Ubuntu has.
 
 ## Done
 
@@ -19,7 +19,13 @@ Ubuntu has.
 - [x] Pipeline: dump, compress, encrypt, digest, stage, upload to every destination, verify,
   catalog, retention — `backup-manager-core/.../engine/BackupEngine.java`
 - [x] Restore, including incremental and differential chains resolved back to their full
-  backup, and `testRestore` that reads a backup without writing — `RestoreEngine.java`
+  backup — `RestoreEngine.java`
+- [x] Restore tests on a schedule of their own: the latest backup read through, or restored into
+  a scratch database (MySQL, MariaDB, H2) dropped afterwards; the result kept on the record,
+  shown by Actuator (health `DOWN` on a failed test), the JavaFX history and a
+  `restore-test-failed` notification; `restore-test` in YAML. The MySQL and MariaDB scratch
+  tests run only where Docker is, on CI — `RestoreEngine.test`, `BackupManager.testRestore`,
+  `model/RestoreTest.java`, #23
 - [x] Encryption AES-256-GCM, format 2 with an authenticated last chunk, PBKDF2 with 600,000
   iterations, format 1 still readable — `crypto/AesGcmEncryptor.java`, #13
 - [x] Compression: gzip, bzip2, zip, none — `compress/`
@@ -70,7 +76,7 @@ Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 384 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 409 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -90,7 +96,6 @@ Release:
   sections Central requires (the root `pom.xml` has a licence but neither of these)
 
 Phase 4 of #24, for the end user:
-- [ ] Scheduled automatic restore test with a report — #23 (`testRestore` exists, run by hand only)
 - [ ] Standalone restore tool: the backup file and the password only — #18
 - [ ] JavaFX settings screen: destination, encryption, connection test — #19
 
@@ -131,3 +136,7 @@ Known limitation with no issue:
   checkboxes ticked for #1–#16. Maven Central answered as a goal: added to Remaining and to the
   README roadmap, which no longer lists encryption v2 (done in 0.2.0). Two open questions
   closed; 8 remaining.
+- 2026-12-03 (84a723e, feat/23-scheduled-restore-test): #17 merged (#49). #23 done on its
+  branch: scheduled restore tests, read or into a scratch database, with the result on the
+  record, in Actuator, the JavaFX history and the notifications; H2 no longer ignores a restore
+  target, and an H2 ZIP backup can be tested. 409 tests (402 here). 7 remaining; open questions unchanged.

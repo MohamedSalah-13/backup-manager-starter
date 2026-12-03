@@ -49,6 +49,26 @@ All notable changes to this project are recorded here. The format follows
   `backup.notifications`, and stops the application naming the dependency to add when a channel
   is configured without the module
   ([#17](https://github.com/MohamedSalah-13/backup-manager-starter/issues/17)).
+- **Restore tests on a schedule.** `BackupJob.Builder.restoreTest(schedule)` tests the job's
+  latest restorable backup on a schedule of its own, and keeps the result, a `RestoreTest` with
+  when, whether it passed, how, how long it took and why it failed, on that backup's record
+  (`BackupRecord.getRestoreTest()`) and in the catalog. `restoreTest(schedule,
+  RestoreTest.Method.SCRATCH)` goes further than reading the backup through: it restores it into
+  a throwaway database beside the live one, `bm_restore_test_<id>` on MySQL and MariaDB or an
+  in-memory database for an H2 script backup, and drops it however the test ends; any other
+  source is read through, and the result says so. A test does not hold the job, so no backup
+  waits for one or is skipped. `catchUpIfMissed` works as it does for backups, from the last test
+  in the catalog. `BackupManager` adds `testRestore(recordId, method, progress)`,
+  `testLatestRestore(job, progress)`, `lastRestoreTest(job)` and `nextRestoreTestOf(job)`, and
+  `JobStatus.lastRestoreTest()`. Listeners hear `onRestoreTested`; the notifications send
+  `restore-test-failed`; the Actuator health turns `DOWN` when a job's latest test failed and the
+  endpoint shows each test; the JavaFX history has a "Restore test" column. In `application.yml`
+  it is `restore-test`, with the fields of `schedule` and `method: read` or `scratch`
+  ([#23](https://github.com/MohamedSalah-13/backup-manager-starter/issues/23)).
+- `BackupSource.scratchTarget(workDir)` and `dropScratchTarget(target)` let a source offer a
+  place a restore test may really restore into. `BackupCatalog.update(id, change)` changes a
+  stored record only if it is still there; the default reads then saves, and both built-in
+  catalogs do it as one step, so a backup deleted by retention during its test stays deleted.
 
 ### Changed
 
@@ -59,11 +79,23 @@ All notable changes to this project are recorded here. The format follows
   sort by value; sorting the size as text put 10 KB after 2 MB.
 - `BackupProgress` has a sixth component, `message`. Its five-argument constructor and its
   factories remain, but a record pattern that lists five components no longer compiles.
+- `BackupManager.testRestore` no longer calls `onRestoreStarted`, `onRestoreCompleted` or
+  `onRestoreFailed`: a test is not a restore, and a listener that counts restores counted tests.
+  It calls `onRestoreTested` instead, and keeps its result on the backup.
+- `BackupManager.JobStatus` has an eighth component, `lastRestoreTest`. Its seven-argument
+  constructor remains, but a record pattern that lists seven components no longer compiles.
+- Each restore works in a folder of its own, so a restore and a test of the same backup no longer
+  share one.
 
 ### Fixed
 
 - `Schedule.every(interval, initialDelay)` ignored the initial delay, so the first run came one
   interval after start. It now comes after the initial delay.
+- **H2:** a restore given another target (`RestoreOptions.setTargetOverride`) ignored it and
+  restored over the database the job backs up. It now restores into the H2 database the target
+  names by its JDBC URL, such as `jdbc:h2:file:/data/copy`, and refuses a target that is not one.
+- **H2:** testing a `NATIVE_ZIP` backup always failed, because such a backup cannot be restored
+  while the database is open. A test now reads the archive through, checking every file in it.
 
 ## [0.3.0] - 2026-12-03
 

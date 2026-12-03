@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -21,6 +22,11 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * Backs up an H2 database with the engine's own {@code SCRIPT} command.
@@ -121,6 +127,13 @@ public class H2BackupSource implements BackupSource {
     @Override
     public void restore(RestoreContext ctx, InputStream in) throws Exception {
         if (format == Format.NATIVE_ZIP) {
+            if (ctx.isDryRun()) {
+                // What a restore test can check without the engine shut down: every file in
+                // the archive reads to its end and matches its CRC.
+                int files = readArchiveThrough(in);
+                log.info("Dry run: the H2 archive decoded cleanly, {} file(s)", files);
+                return;
+            }
             throw new BackupException.Configuration(
                     "Restoring an H2 NATIVE_ZIP backup means replacing the database files while"
                             + " the engine is shut down. Stop the application, unzip the artifact"
@@ -128,6 +141,7 @@ public class H2BackupSource implements BackupSource {
                             + " for restores this library can perform online.");
         }
 
+        String target = restoreTarget(ctx);
         Path script = ctx.getWorkDir().resolve("h2-restore-" + System.nanoTime() + ".sql");
         try {
             try (OutputStream out = Files.newOutputStream(script)) {
@@ -143,7 +157,7 @@ public class H2BackupSource implements BackupSource {
                 return;
             }
 
-            try (Connection connection = open();
+            try (Connection connection = DriverManager.getConnection(target, username, password);
                  Statement statement = connection.createStatement()) {
                 if (ctx.isReplaceExisting()) {
                     // The script was written with DROP, but an object it does not know
@@ -153,11 +167,70 @@ public class H2BackupSource implements BackupSource {
                 String escaped = script.toString().replace("'", "''");
                 statement.execute("RUNSCRIPT FROM '" + escaped + "'");
             }
-            log.info("Restored the H2 database at {}", jdbcUrl);
+            log.info("Restored the H2 database at {}", target);
         } finally {
             FileNames.deleteQuietly(script);
         }
     }
+
+    /** Reads every entry of a NATIVE_ZIP archive to its end, which checks its CRC. */
+    private static int readArchiveThrough(InputStream in) throws IOException {
+        // Not closed: the stream belongs to the engine.
+        ZipInputStream zip = new ZipInputStream(in);
+        byte[] buffer = new byte[64 * 1024];
+        int files = 0;
+        for (ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+            while (zip.read(buffer) >= 0) {
+                // reading is the check
+            }
+            files++;
+        }
+        if (files == 0) {
+            // ZipInputStream reads anything that is not an archive as an empty one.
+            throw new IOException("The H2 backup is not a ZIP archive, or holds no file");
+        }
+        return files;
+    }
+
+    /**
+     * The database a restore goes into: the one backed up, or the JDBC URL of another H2
+     * database given as the target override. Anything else is refused rather than ignored, which
+     * would restore over the live database instead.
+     */
+    private String restoreTarget(RestoreContext ctx) {
+        String override = ctx.getTargetOverride();
+        if (override == null || override.isBlank()) {
+            return jdbcUrl;
+        }
+        if (!override.strip().toLowerCase(Locale.ROOT).startsWith("jdbc:h2:")) {
+            throw new BackupException.Configuration("An H2 backup is restored into another database by its"
+                    + " JDBC URL, such as jdbc:h2:file:/data/copy, and '" + override + "' is not one");
+        }
+        return override.strip();
+    }
+
+    /**
+     * A new in-memory database for a restore test of a {@link Format#SQL_SCRIPT} backup: the
+     * script is run into it, which proves H2 accepts it, and the database is gone once the
+     * restore's connection closes.
+     */
+    @Override
+    public Optional<String> scratchTarget(Path workDir) {
+        if (format != Format.SQL_SCRIPT) {
+            return Optional.empty();
+        }
+        return Optional.of(SCRATCH_PREFIX + UUID.randomUUID().toString().replace("-", ""));
+    }
+
+    @Override
+    public void dropScratchTarget(String target) {
+        if (!target.startsWith(SCRATCH_PREFIX)) {
+            throw new IllegalArgumentException("Not a scratch database of a restore test: " + target);
+        }
+        // An in-memory database without DB_CLOSE_DELAY ends with its last connection.
+    }
+
+    private static final String SCRATCH_PREFIX = "jdbc:h2:mem:bm_restore_test_";
 
     private Connection open() throws SQLException {
         return DriverManager.getConnection(jdbcUrl, username, password);

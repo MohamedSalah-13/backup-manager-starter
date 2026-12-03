@@ -257,6 +257,22 @@ only its scheme and host, Telegram strips the token, and SMTP never repeats the 
 refuses a server that does not offer the STARTTLS it was asked for, and checks the certificate's
 host name.
 
+**A restore test is not a restore** (`RestoreEngine.test`, `BackupManager.testAndRecord`). It
+fires `onRestoreTested` alone, never the `onRestore*` events, and it does not `claim` the job: it
+changes none of the job's data, and a weekly test must not make the nightly backup refuse to run.
+Its result goes on the tested record through `BackupCatalog.update`, which changes a record only
+while it exists. Retention may delete that record during the test, and a `save` would bring it
+back, so a result for a deleted record is returned but neither kept nor announced. `SCRATCH`
+restores into what `BackupSource.scratchTarget` names and calls `dropScratchTarget` in a
+`finally`. A source may name a target only if its `restore` honours `targetOverride`: one that
+ignores it restores the test over the live data, as H2 did before #23. A source with no target is
+read through, and the result says `READ`, not `SCRATCH`. MySQL's scratch databases are
+`bm_restore_test_` and twelve hex digits, and `dropScratchTarget` refuses any other name. The
+tests are booked by a second `BackupScheduler` over `BackupJob::getRestoreTestSchedule`, and its
+catch-up reads the last test from the catalog (`lastRestoreTest`), not the last backup. Every
+restore and test works in a folder of its own (`createTempDirectory`), because the two can run on
+the same backup at once.
+
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
@@ -340,6 +356,10 @@ to `127.0.0.1` shows that a name mismatch is refused. `BackupNotifierTest` drive
 with a `MutableClock`; `awaitQueued()` and `checkStaleness()` run the notifier's work at once.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
+
+`RestoreTestTest` drives restore tests through a real engine: `ScratchFiles` is a source with a
+scratch target that records what it created and dropped, and `HoldingDisk` holds a test inside
+its download so a backup, or a deletion, can happen meanwhile.
 
 `BackupSchedulerTest` books runs against a fixed `Clock` and reads them back with `nextRunOf`,
 so a booking is checked exactly without waiting for it to fire.

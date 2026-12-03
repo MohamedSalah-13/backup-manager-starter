@@ -2,6 +2,7 @@ package io.github.mohamedsalah13.backupmanager.spring.actuate;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import org.springframework.boot.actuate.health.Health;
 import org.springframework.boot.actuate.health.HealthIndicator;
 import org.springframework.boot.actuate.health.Status;
@@ -17,6 +18,9 @@ import java.util.Map;
  * <p>The check that matters is staleness, not just the last status. A job whose most recent
  * run succeeded three weeks ago is broken in a way that "last run: SUCCESS" hides
  * completely, so anything older than {@link #staleAfter} is reported as DOWN.
+ *
+ * <p>So is a job whose latest restore test failed: its backups are stored but did not come
+ * back when one was tried, and it stays DOWN until a test passes.
  */
 public class BackupHealthIndicator implements HealthIndicator {
 
@@ -54,6 +58,10 @@ public class BackupHealthIndicator implements HealthIndicator {
             if (status.nextRun() != null) {
                 jobDetail.put("nextRun", status.nextRun().toString());
             }
+            RestoreTest restoreTest = status.lastRestoreTest();
+            if (restoreTest != null) {
+                jobDetail.put("lastRestoreTest", BackupEndpoint.describe(restoreTest));
+            }
 
             if (!status.enabled()) {
                 jobDetail.put("health", "disabled");
@@ -65,6 +73,9 @@ public class BackupHealthIndicator implements HealthIndicator {
                 worst = Status.DOWN;
             } else if (Duration.between(status.lastRun(), now).compareTo(staleAfter) > 0) {
                 jobDetail.put("health", "the last successful backup is older than " + staleAfter);
+                worst = Status.DOWN;
+            } else if (restoreTest != null && !restoreTest.passed()) {
+                jobDetail.put("health", "the last restore test failed: " + restoreTest.error());
                 worst = Status.DOWN;
             } else if (status.lastStatus() == BackupStatus.PARTIAL) {
                 jobDetail.put("health", "stored on some destinations but not all");

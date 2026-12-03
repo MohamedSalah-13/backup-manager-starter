@@ -4,7 +4,9 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -67,6 +69,31 @@ public interface BackupSource extends AutoCloseable {
      */
     default long estimateSize() {
         return -1L;
+    }
+
+    /**
+     * A target a restore test may really restore into and then remove: a new database on the
+     * same server, or a file in {@code workDir}. The engine passes it to {@link #restore} as
+     * the {@linkplain RestoreContext#getTargetOverride() target override}, and calls
+     * {@link #dropScratchTarget} once the test ends, however it ends.
+     *
+     * <p>Return a target only when {@link #restore} honours that override: one that ignores it
+     * would restore the test over the live data. A new name for every call, so two tests never
+     * share one. Empty, the default, means this source has no such place, and a
+     * {@link io.github.mohamedsalah13.backupmanager.core.model.RestoreTest.Method#SCRATCH SCRATCH}
+     * test of it reads the backup through instead.
+     *
+     * @param workDir a directory of the test's own, deleted once the test ends
+     */
+    default Optional<String> scratchTarget(Path workDir) {
+        return Optional.empty();
+    }
+
+    /**
+     * Removes what a restore into a target from {@link #scratchTarget} created. Called whether
+     * the restore succeeded or not, and only with a target this source returned.
+     */
+    default void dropScratchTarget(String target) throws Exception {
     }
 
     @Override

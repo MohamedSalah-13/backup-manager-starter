@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -120,6 +121,38 @@ class BackupNotifierTest {
         assertThat(sent.subject()).isEqualTo("Backup failed: erp");
         assertThat(sent.text()).startsWith("The backup of erp on shop-1 failed at ")
                 .contains("Error: IOException: The database refused the connection");
+        assertThat(channel.received).isEmpty();
+    }
+
+    @Test
+    void aBackupThatFailsItsRestoreTestIsReportedAndOneThatPassesIsNot() throws Exception {
+        BackupManager manager = manager();
+        BackupNotifier notifier = started(notifier(manager));
+        BackupRecord record = run(manager);
+
+        manager.testLatestRestore("erp", ProgressCallback.NOOP);
+        notifier.awaitQueued();
+        assertThat(channel.received).as("a test that passed").isEmpty();
+
+        Path artifact = Path.of(record.getLocations().get(0).getPath());
+        byte[] bytes = Files.readAllBytes(artifact);
+        bytes[bytes.length - 1] ^= 0x5A;
+        Files.write(artifact, bytes);
+        clock.advance(Duration.ofDays(3));
+        manager.testLatestRestore("erp", ProgressCallback.NOOP);
+        notifier.awaitQueued();
+
+        Notification sent = channel.next();
+        assertThat(sent.event()).isEqualTo(NotificationEvent.RESTORE_TEST_FAILED);
+        assertThat(sent.subject()).isEqualTo("Restore test failed: erp");
+        assertThat(sent.text()).startsWith("The backup of erp on shop-1 taken at ")
+                .contains("did not restore when it was tested at ")
+                .contains("Error: ").contains("Checksum mismatch");
+        assertThat(sent.record().getId()).isEqualTo(record.getId());
+        assertThat(sent.record().getRestoreTest().passed()).isFalse();
+        assertThat(new String(new WebhookChannel(java.net.URI.create("https://hooks.example.com/x")).body(sent),
+                StandardCharsets.UTF_8))
+                .as("the webhook carries the test").contains("\"restoreTest\":{").contains("\"passed\":false");
         assertThat(channel.received).isEmpty();
     }
 

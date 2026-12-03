@@ -1,8 +1,10 @@
 package io.github.mohamedsalah13.backupmanager.fx;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
+import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import javafx.application.Platform;
@@ -127,7 +129,8 @@ class ArabicPanesTest {
         onFx(() -> {
             assertThat(pane.getEffectiveNodeOrientation()).isEqualTo(NodeOrientation.RIGHT_TO_LEFT);
             assertThat(pane.getTable().getColumns().stream().map(TableColumn::getText).toList())
-                    .containsExactly("المهمة", "وقت النسخ", "الحالة", "الحجم", "المدة", "محفوظة على", "التفاصيل");
+                    .containsExactly("المهمة", "وقت النسخ", "الحالة", "الحجم", "المدة", "محفوظة على",
+                            "اختبار الاستعادة", "التفاصيل");
             assertThat(texts(pane, Button.class)).contains("انسخ الآن", "استعادة…", "تحقق", "حذف", "إلغاء", "تحديث");
             assertThat(texts(pane, Label.class)).contains("نسخة واحدة");
 
@@ -136,10 +139,16 @@ class ArabicPanesTest {
             assertThat(columns.get(1).getCellData(0)).isEqualTo(record.getStartedAt());
             assertThat(columns.get(3).getCellData(0)).isEqualTo(record.getStoredSize());
             assertThat(columns.get(4).getCellData(0)).isInstanceOf(Duration.class);
-            assertThat((String) columns.get(6).getCellData(0)).startsWith("كاملة");
+            assertThat(columns.get(6).getCellData(0)).as("not tested yet").isNull();
+            assertThat((String) columns.get(7).getCellData(0)).startsWith("كاملة");
             return null;
         });
         waitFor(() -> onFx(() -> texts(pane, javafx.scene.control.Labeled.class).contains("ناجحة")));
+
+        manager.testRestore(record.getId(), RestoreTest.Method.READ, ProgressCallback.NOOP);
+        waitFor(() -> onFx(() -> pane.getTable().getColumns().get(6).getCellData(0) instanceof RestoreTest));
+        waitFor(() -> onFx(() -> texts(pane, javafx.scene.control.Labeled.class).stream()
+                .anyMatch(text -> text.startsWith("نجح في "))));
     }
 
     @Test

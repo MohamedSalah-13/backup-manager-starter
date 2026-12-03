@@ -75,7 +75,7 @@ curl http://localhost:8080/actuator/health
 | `POST` | `/api/backups/{job}/run` | تشغيل نسخة الآن |
 | `POST` | `/api/backups/records/{id}/verify` | قراءة النسخة وفك تشفيرها بلا كتابة |
 | `POST` | `/api/backups/records/{id}/restore?confirm=true` | استعادة فوق البيانات الحية |
-| `GET` | `/actuator/health` | يصبح `DOWN` عند الفشل **أو** التقادم |
+| `GET` | `/actuator/health` | يصبح `DOWN` عند الفشل أو التقادم **أو** فشل آخر اختبار استعادة |
 | `GET` | `/actuator/backup` | نقطة نهاية الإدارة |
 
 الاستعادة تتطلب `confirm=true` صراحةً. نقطة نهاية النسخ الاحتياطي هي نقطة تدمير بيانات

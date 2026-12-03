@@ -5,7 +5,12 @@ import io.github.mohamedsalah13.backupmanager.core.engine.RestoreEngine;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.RetentionRule;
+import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
+import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
+import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +24,8 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -297,5 +304,107 @@ class FileDatabaseBackupTest {
 
         assertThatThrownBy(() -> manager.restore(record.getId()))
                 .hasMessageContaining("SQL_SCRIPT");
+    }
+
+    @Test
+    void anH2NativeZipBackupPassesARestoreTestByReadingTheArchiveThrough() throws Exception {
+        String url = createH2Database(10);
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("h2mgr-zip"))
+                .job(BackupJob.builder("h2")
+                        .source(new H2BackupSource(url, "sa", "", H2BackupSource.Format.NATIVE_ZIP))
+                        .destination(new LocalStorageProvider("disk", temp.resolve("h2backups-zip")))
+                        .restoreTest(Schedule.manual(), RestoreTest.Method.SCRATCH)
+                        .build())
+                .build();
+        manager.backupNow("h2");
+
+        // It cannot be restored online, but a test must not fail it for that.
+        RestoreTest result = manager.testLatestRestore("h2", null).orElseThrow();
+
+        assertThat(result.passed()).as(String.valueOf(result.error())).isTrue();
+        assertThat(result.method()).isEqualTo(RestoreTest.Method.READ);
+        assertThat(countH2Rows(url)).isEqualTo(10);
+    }
+
+    @Test
+    void anH2RestoreTestRunsTheScriptIntoAScratchDatabaseAndLeavesTheLiveOneAlone() throws Exception {
+        String url = createH2Database(50);
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("h2mgr4"))
+                .job(BackupJob.builder("h2")
+                        .source(new H2BackupSource(url, "sa", ""))
+                        .destination(new LocalStorageProvider("disk", temp.resolve("h2backups4")))
+                        .restoreTest(Schedule.manual(), RestoreTest.Method.SCRATCH)
+                        .build())
+                .build();
+        manager.backupNow("h2");
+        try (Connection connection = DriverManager.getConnection(url, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO orders VALUES (51, 1.0, 'after the backup')");
+        }
+        List<String> steps = new CopyOnWriteArrayList<>();
+        ProgressCallback progress = p -> {
+            if (p.message() != null && p.message().step() == ProgressStep.RESTORING_TO_SCRATCH) {
+                steps.add(p.detail());
+            }
+        };
+
+        RestoreTest result = manager.testLatestRestore("h2", progress).orElseThrow();
+
+        assertThat(result.passed()).as(String.valueOf(result.error())).isTrue();
+        assertThat(result.method()).isEqualTo(RestoreTest.Method.SCRATCH);
+        assertThat(steps).singleElement().asString().contains("jdbc:h2:mem:bm_restore_test_");
+        assertThat(countH2Rows(url)).as("the live database was not restored over").isEqualTo(51);
+    }
+
+    @Test
+    void anH2BackupRestoresIntoAnotherDatabaseByItsUrlAndRefusesAnythingElse() throws Exception {
+        String url = createH2Database(20);
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("h2mgr5"))
+                .job(BackupJob.builder("h2")
+                        .source(new H2BackupSource(url, "sa", ""))
+                        .destination(new LocalStorageProvider("disk", temp.resolve("h2backups5")))
+                        .build())
+                .build();
+        BackupRecord record = manager.backupNow("h2");
+        try (Connection connection = DriverManager.getConnection(url, "sa", "");
+             Statement statement = connection.createStatement()) {
+            statement.execute("DELETE FROM orders WHERE id > 10");
+        }
+        String copy = "jdbc:h2:file:" + temp.resolve("h2copy").toAbsolutePath();
+
+        manager.restore(record.getId(), new RestoreEngine.RestoreOptions().setTargetOverride(copy), null);
+
+        assertThat(countH2Rows(copy)).isEqualTo(20);
+        assertThat(countH2Rows(url)).as("the live database is left as it was").isEqualTo(10);
+
+        // Once ignored, so the backup went over the live database instead.
+        assertThatThrownBy(() -> manager.restore(record.getId(),
+                new RestoreEngine.RestoreOptions().setTargetOverride(temp.resolve("elsewhere").toString()), null))
+                .isInstanceOf(BackupException.Configuration.class)
+                .hasMessageContaining("JDBC URL");
+        assertThat(countH2Rows(url)).isEqualTo(10);
+    }
+
+    @Test
+    void aSqliteScratchTestReadsTheBackupThroughAndSaysSo() throws Exception {
+        Path database = createSqliteDatabase(30);
+        manager = BackupManager.builder()
+                .storageRoot(temp.resolve("sqlitemgr-test"))
+                .job(BackupJob.builder("sqlite")
+                        .source(new SqliteBackupSource(database))
+                        .destination(new LocalStorageProvider("disk", temp.resolve("sqlite-test-backups")))
+                        .restoreTest(Schedule.manual(), RestoreTest.Method.SCRATCH)
+                        .build())
+                .build();
+        manager.backupNow("sqlite");
+
+        RestoreTest result = manager.testLatestRestore("sqlite", null).orElseThrow();
+
+        assertThat(result.passed()).isTrue();
+        assertThat(result.method()).isEqualTo(RestoreTest.Method.READ);
+        assertThat(countSqliteRows(database)).isEqualTo(30);
     }
 }

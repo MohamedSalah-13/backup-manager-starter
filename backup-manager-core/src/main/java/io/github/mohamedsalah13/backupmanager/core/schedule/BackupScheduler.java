@@ -42,6 +42,11 @@ public class BackupScheduler implements AutoCloseable {
     private final Consumer<BackupJob> runner;
     private final Clock clock;
     private final Function<String, Optional<Instant>> lastSuccessfulBackup;
+    private final Function<BackupJob, Schedule> scheduleOf;
+    /** What a run is called in the log: "Job" for backups. */
+    private final String label;
+    /** What the last-run lookup reports, for the log: "successful backup" for backups. */
+    private final String lastRunName;
     private final Map<String, Scheduled> scheduled = new ConcurrentHashMap<>();
     private volatile boolean running;
 
@@ -72,16 +77,45 @@ public class BackupScheduler implements AutoCloseable {
     /** As {@link #BackupScheduler(Consumer, Clock, Function)}, firing on the given executor. */
     public BackupScheduler(Consumer<BackupJob> runner, ScheduledExecutorService executor, Clock clock,
                            Function<String, Optional<Instant>> lastSuccessfulBackup) {
+        this(runner, executor, clock, lastSuccessfulBackup, BackupJob::getSchedule, "Job", "successful backup");
+    }
+
+    /**
+     * A scheduler of something a job does besides backing up, such as testing that its backups
+     * restore.
+     *
+     * @param lastRun    when it last ran for a job, by job name, read only to decide whether a
+     *                   missed run is caught up
+     * @param scheduleOf which of the job's schedules this scheduler follows
+     * @param label      what a run is called in the log, such as "Restore test of job"
+     * @param lastRunName what {@code lastRun} reports, for the log, such as "restore test"
+     */
+    public BackupScheduler(Consumer<BackupJob> runner, Clock clock, Function<String, Optional<Instant>> lastRun,
+                           Function<BackupJob, Schedule> scheduleOf, String label, String lastRunName) {
+        this(runner, defaultExecutor(label.toLowerCase(java.util.Locale.ROOT).replace(' ', '-') + "-scheduler-"),
+                clock, lastRun, scheduleOf, label, lastRunName);
+    }
+
+    private BackupScheduler(Consumer<BackupJob> runner, ScheduledExecutorService executor, Clock clock,
+                            Function<String, Optional<Instant>> lastRun, Function<BackupJob, Schedule> scheduleOf,
+                            String label, String lastRunName) {
         this.runner = runner;
         this.executor = executor;
         this.clock = clock != null ? clock : Clock.systemDefaultZone();
-        this.lastSuccessfulBackup = lastSuccessfulBackup != null ? lastSuccessfulBackup : jobName -> Optional.empty();
+        this.lastSuccessfulBackup = lastRun != null ? lastRun : jobName -> Optional.empty();
+        this.scheduleOf = scheduleOf;
+        this.label = label;
+        this.lastRunName = lastRunName;
     }
 
     private static ScheduledExecutorService defaultExecutor() {
+        return defaultExecutor("backup-scheduler-");
+    }
+
+    private static ScheduledExecutorService defaultExecutor(String threadPrefix) {
         AtomicInteger counter = new AtomicInteger();
         ThreadFactory factory = r -> {
-            Thread t = new Thread(r, "backup-scheduler-" + counter.incrementAndGet());
+            Thread t = new Thread(r, threadPrefix + counter.incrementAndGet());
             // Daemon: a scheduler must never be the reason a desktop app refuses to exit.
             t.setDaemon(true);
             return t;
@@ -98,11 +132,12 @@ public class BackupScheduler implements AutoCloseable {
     /** Registers a job. Manual and disabled jobs are accepted but never fire on their own. */
     public void schedule(BackupJob job) {
         if (!job.isEnabled()) {
-            log.debug("Job '{}' is disabled and will not be scheduled", job.getName());
+            log.debug("{} '{}' is disabled and will not be scheduled", label, job.getName());
             return;
         }
-        if (!job.getSchedule().isAutomatic()) {
-            log.debug("Job '{}' is manual and will not be scheduled", job.getName());
+        Schedule schedule = scheduleOf.apply(job);
+        if (schedule == null || !schedule.isAutomatic()) {
+            log.debug("{} '{}' is manual and will not be scheduled", label, job.getName());
             return;
         }
         Scheduled entry = new Scheduled(job);
@@ -133,14 +168,14 @@ public class BackupScheduler implements AutoCloseable {
         if (!running) {
             return;
         }
-        Schedule schedule = entry.job.getSchedule();
+        Schedule schedule = scheduleOf.apply(entry.job);
         ZonedDateTime now = ZonedDateTime.now(clock);
         ZonedDateTime next = first && schedule.getKind() == Schedule.Kind.FIXED_INTERVAL
                 ? now.plus(schedule.firstDelay())
                 : schedule.nextRun(now);
         if (next == null) {
-            log.warn("Job '{}' has a schedule that never fires; leaving it unscheduled",
-                    entry.job.getName());
+            log.warn("{} '{}' has a schedule that never fires; leaving it unscheduled",
+                    label, entry.job.getName());
             return;
         }
 
@@ -161,11 +196,11 @@ public class BackupScheduler implements AutoCloseable {
         entry.future = executor.schedule(() -> fire(entry), delayMillis, TimeUnit.MILLISECONDS);
 
         if (missed != null) {
-            log.info("Job '{}' missed a run: {}. Catching up at {} (in {})",
-                    entry.job.getName(), missed, next, humanDelay(delayMillis));
+            log.info("{} '{}' missed a run: {}. Catching up at {} (in {})",
+                    label, entry.job.getName(), missed, next, humanDelay(delayMillis));
         } else {
-            log.info("Job '{}' scheduled for {} (in {})",
-                    entry.job.getName(), next, humanDelay(delayMillis));
+            log.info("{} '{}' scheduled for {} (in {})",
+                    label, entry.job.getName(), next, humanDelay(delayMillis));
         }
     }
 
@@ -178,19 +213,19 @@ public class BackupScheduler implements AutoCloseable {
         try {
             last = lastSuccessfulBackup.apply(job.getName());
         } catch (RuntimeException e) {
-            log.warn("Could not read when job '{}' last backed up, so no missed run is caught up: {}",
-                    job.getName(), e.toString());
+            log.warn("Could not read the last {} of job '{}', so no missed run is caught up: {}",
+                    lastRunName, job.getName(), e.toString());
             return null;
         }
         if (last == null || last.isEmpty()) {
-            return "it has no successful backup yet";
+            return "it has no " + lastRunName + " yet";
         }
         ZonedDateTime lastStarted = last.get().atZone(now.getZone());
-        ZonedDateTime due = job.getSchedule().nextRun(lastStarted);
+        ZonedDateTime due = scheduleOf.apply(job).nextRun(lastStarted);
         if (due == null || due.isAfter(now)) {
             return null;
         }
-        return "it was due at " + due + ", and its last successful backup started at " + lastStarted;
+        return "it was due at " + due + ", and its last " + lastRunName + " started at " + lastStarted;
     }
 
     private void fire(Scheduled entry) {
@@ -199,8 +234,8 @@ public class BackupScheduler implements AutoCloseable {
                 return;
             }
             if (entry.inFlight) {
-                log.warn("Job '{}' is still running from its previous trigger; skipping this one",
-                        entry.job.getName());
+                log.warn("{} '{}' is still running from its previous trigger; skipping this one",
+                        label, entry.job.getName());
                 return;
             }
             entry.inFlight = true;
@@ -212,7 +247,8 @@ public class BackupScheduler implements AutoCloseable {
             }
         } catch (RuntimeException e) {
             // Never let a failure stop the schedule; the next run must still be booked.
-            log.error("Scheduled run of '{}' threw: {}", entry.job.getName(), e.toString(), e);
+            log.error("Scheduled run of {} '{}' threw: {}", label.toLowerCase(java.util.Locale.ROOT),
+                    entry.job.getName(), e.toString(), e);
         } finally {
             scheduleNext(entry, false);
         }

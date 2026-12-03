@@ -3,6 +3,7 @@ package io.github.mohamedsalah13.backupmanager.fx;
 import io.github.mohamedsalah13.backupmanager.core.engine.RestoreEngine;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.property.SimpleStringProperty;
@@ -22,6 +23,7 @@ import javafx.scene.control.TableCell;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.ToolBar;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -29,6 +31,7 @@ import javafx.scene.layout.VBox;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -163,12 +166,38 @@ public class BackupHistoryPane extends BorderPane {
                         .map(l -> l.getProviderName()).toList())));
         whereColumn.setPrefWidth(160);
 
+        TableColumn<BackupRecord, RestoreTest> testColumn =
+                new TableColumn<>(messages.text("history.column.restoreTest"));
+        testColumn.setCellValueFactory(c -> new SimpleObjectProperty<>(c.getValue().getRestoreTest()));
+        testColumn.setComparator(Comparator.nullsFirst(Comparator.comparing(RestoreTest::testedAt)));
+        testColumn.setCellFactory(column -> new TableCell<>() {
+            @Override
+            protected void updateItem(RestoreTest test, boolean empty) {
+                super.updateItem(test, empty);
+                if (empty || test == null) {
+                    setText(null);
+                    setStyle("");
+                    setTooltip(null);
+                    return;
+                }
+                String when = messages.dateTime(test.testedAt());
+                setText(messages.text(test.passed() ? "history.restoreTest.passed" : "history.restoreTest.failed", when));
+                setStyle(test.passed() ? "-fx-text-fill: #1a7f37;" : "-fx-text-fill: #cf222e; -fx-font-weight: bold;");
+                String how = messages.text("history.restoreTest.method." + test.method().name());
+                String took = messages.seconds(test.duration());
+                setTooltip(new Tooltip(test.passed()
+                        ? messages.text("history.restoreTest.tooltip", how, took)
+                        : messages.text("history.restoreTest.tooltipFailed", how, took, test.error())));
+            }
+        });
+        testColumn.setPrefWidth(190);
+
         TableColumn<BackupRecord, String> detailColumn = new TableColumn<>(messages.text("history.column.details"));
         detailColumn.setCellValueFactory(c -> new SimpleStringProperty(details(c.getValue())));
         detailColumn.setPrefWidth(280);
 
         table.getColumns().setAll(List.of(jobColumn, whenColumn, statusColumn, sizeColumn,
-                durationColumn, whereColumn, detailColumn));
+                durationColumn, whereColumn, testColumn, detailColumn));
         table.setItems(filtered);
         table.getSelectionModel().setSelectionMode(SelectionMode.SINGLE);
         table.setPlaceholder(new Label(messages.text("history.placeholder")));

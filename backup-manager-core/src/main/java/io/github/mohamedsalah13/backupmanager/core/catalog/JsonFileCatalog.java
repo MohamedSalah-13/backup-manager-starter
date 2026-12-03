@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Consumer;
 
 /**
  * Catalog backed by a single JSON file. The whole index is held in memory and rewritten on
@@ -96,6 +97,24 @@ public class JsonFileCatalog implements BackupCatalog {
         try {
             records.put(record.getId(), record.copy());
             persist();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    @Override
+    public Optional<BackupRecord> update(String id, Consumer<BackupRecord> change) {
+        lock.writeLock().lock();
+        try {
+            BackupRecord stored = records.get(id);
+            if (stored == null) {
+                return Optional.empty();
+            }
+            BackupRecord changed = stored.copy();
+            change.accept(changed);
+            records.put(id, changed.copy());
+            persist();
+            return Optional.of(changed);
         } finally {
             lock.writeLock().unlock();
         }

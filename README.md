@@ -59,12 +59,15 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 **Restore**
 - Restore a specific backup or the latest one, to the original target or a different one
 - Falls back to the next stored copy when one destination is unreachable
-- `testRestore` reads and decodes a backup end to end without writing anything
+- Restore tests on a schedule of their own: the latest backup is read through, or restored into
+  a throwaway database (MySQL, MariaDB, H2) that is dropped afterwards, and the result is kept on
+  the backup
 - The catalog can be rebuilt from a destination alone, after the machine that held it is lost
 
 **Notifications**
-- Told when a backup fails, is stored only in part, works again after failing, or has not
-  succeeded for longer than it should, including a job that has stopped running at all
+- Told when a backup fails, is stored only in part, works again after failing, has not
+  succeeded for longer than it should, including a job that has stopped running at all, or did
+  not restore when it was tested
 - Through a webhook (full JSON, or the one text field Slack, Discord or Google Chat expect), a
   Telegram bot, or SMTP mail over STARTTLS or TLS, with nothing but the JDK; in English or Arabic
 
@@ -246,6 +249,7 @@ BackupManager manager = BackupManager.builder()
                 .compressor(new GzipCompressor())
                 .encryptWithPassword(encryptionPassword)
                 .schedule(Schedule.dailyAt(2, 30).catchUpIfMissed(true))
+                .restoreTest(Schedule.weeklyOn(DayOfWeek.SUNDAY, 4, 0), RestoreTest.Method.SCRATCH)
                 .backupOnShutdown(Duration.ofSeconds(30))
                 .retention(RetentionRule.gfs(7, 4, 12, 0))
                 .build())
@@ -400,6 +404,10 @@ backup:
         cron: "0 30 2 * * *"
         catch-up-if-missed: true      # down at 02:30? back up a minute after starting again
 
+      restore-test:                   # prove the latest backup restores, every Sunday at 04:00
+        cron: "0 0 4 * * SUN"
+        method: scratch               # into a throwaway database, dropped afterwards
+
       compression: gzip
       encryption:
         password: ${BACKUP_ENCRYPTION_PASSWORD}
@@ -435,6 +443,9 @@ backup manager and the data source are still up, one job after another. Keep
 period Kubernetes gives by default. `run-on-startup: true` is different: it backs up every job at
 every start, whether a run was missed or not.
 
+`restore-test` takes the same fields as `schedule`, and `method`; see
+[Test the restore](#test-the-restore-not-only-the-backup).
+
 `BackupManager` becomes an ordinary bean:
 
 ```java
@@ -457,10 +468,11 @@ public class ReportService {
 
 With `spring-boot-actuator` on the classpath:
 
-- `GET /actuator/health` → the `backup` entry turns `DOWN` when the last run failed **or** when
-  the last successful backup is older than `backup.actuator.stale-after` (two days by default)
-- `GET /actuator/backup` → status of every job
-- `GET /actuator/backup/{job}` → history of one job
+- `GET /actuator/health` → the `backup` entry turns `DOWN` when the last run failed, when the
+  last successful backup is older than `backup.actuator.stale-after` (two days by default), **or**
+  when the job's latest restore test failed
+- `GET /actuator/backup` → status of every job, with its latest restore test and when the next is due
+- `GET /actuator/backup/{job}` → history of one job, each backup with its restore test
 - `POST /actuator/backup/{job}` → run a backup now; the answer has `started: false` and the
   reason when the job is busy
 
@@ -503,7 +515,7 @@ backup:
         stale-after: 0                # never reported stale
 ```
 
-Four events are sent, all of them unless `events: [failed, stale]` picks some:
+Five events are sent, all of them unless `events: [failed, stale]` picks some:
 
 | Event | When |
 |---|---|
@@ -511,6 +523,7 @@ Four events are sent, all of them unless `events: [failed, stale]` picks some:
 | `partial` | A run was stored on some destinations only; the message names the ones that refused |
 | `recovered` | A run succeeded after the one before it had not, judged from the catalog, so across restarts too |
 | `stale` | A job has had no successful backup for longer than `stale-after`, checked every 15 minutes |
+| `restore-test-failed` | A backup did not restore when it was [tested](#test-the-restore-not-only-the-backup) |
 
 A job that never runs fires no event, which is why staleness is checked on a timer of its own. A
 stale job is reported once, and again only after it has had a good backup and gone stale anew.
@@ -541,6 +554,37 @@ notifier.sendTest();   // one message through every channel, and how each went
 Keep tokens, passwords and webhook URLs in environment variables. None of them appears in a log
 line or an error. Mail is sent only over an encrypted connection to a server whose certificate
 matches its name, unless `security: none` is asked for, for a relay on the same network.
+
+### Test the restore, not only the backup
+
+A backup nobody has read is a hypothesis, not a safety net. Give the job a restore test with a
+schedule of its own, and its latest restorable backup is tested on it:
+
+```java
+BackupJob.builder("main-db")
+        // ...
+        .restoreTest(Schedule.weeklyOn(DayOfWeek.SUNDAY, 4, 0), RestoreTest.Method.SCRATCH)
+```
+
+- **`READ`**, the default when no method is given, downloads the backup, checks its checksum, decrypts and decompresses
+  it, and reads it through the source without writing anything.
+- **`SCRATCH`** restores it for real, into a throwaway database beside the live one, then drops
+  that database however the test ends. On MySQL and MariaDB it is `bm_restore_test_` and twelve
+  hexadecimal digits, so the account needs to be allowed to create and drop it:
+  ``GRANT ALL ON `bm\_restore\_test\_%`.* TO 'backup_user'@'%'``. An H2 backup taken as a SQL
+  script goes into an in-memory database. Any other backup, such as files, SQLite or an H2 ZIP
+  archive, is read through instead, and the result says `READ`.
+
+The result, a `RestoreTest` with when, whether it passed, how, how long it took and why it failed,
+is kept on the backup's record and in the catalog, so `manager.lastRestoreTest("main-db")`
+answers "when did a restore last work?" across restarts. Listeners hear `onRestoreTested`, a
+failed test is sent as `restore-test-failed`, the Actuator health turns `DOWN` until a test
+passes, and the JavaFX history shows the result beside each backup. A test does not hold up the
+job: backups run while it does, and none is skipped. `catchUpIfMissed` works as it does for
+backups.
+
+To test one now, `manager.testLatestRestore("main-db", progress)`, or
+`manager.testRestore(recordId, RestoreTest.Method.SCRATCH, progress)` for a given backup.
 
 ### Backup types
 
@@ -794,7 +838,7 @@ readable.
 
 ## Tests
 
-384 tests, including:
+409 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -844,12 +888,16 @@ readable.
   and Telegram against a local HTTP server; a recovery noticed although retention had already
   deleted the failed run, a stale job reported once, and a channel that hangs holding up no
   backup
+- Restore tests: a damaged backup failing its test with the reason kept, a test into a scratch
+  MySQL, MariaDB and H2 database that is dropped however the test ends while the live one is left
+  alone, a backup deleted by retention during its test staying deleted, a backup taken while a
+  test runs, and a missed test caught up from the catalog
 
 ```bash
 mvn test
 ```
 
-Thirty-three of them need a real server: nineteen MySQL, fourteen MariaDB. They start `mysql:8.4` and
+Thirty-seven of them need a real server: twenty-one MySQL, sixteen MariaDB. They start `mysql:8.4` and
 `mariadb:11.4` in Docker when Docker is running, which takes a few minutes, or use servers you
 already have, and are skipped when there is neither:
 
@@ -882,9 +930,8 @@ command-line tools were checked by hand against MariaDB 11.4, not by an automate
 
 ## Operational notes
 
-**Test the restore, not only the backup.** A backup nobody has read is a hypothesis, not a safety
-net. `manager.testRestore(recordId, progress)` reads the file and fully decrypts it without
-writing anything — run it regularly.
+**Test the restore, not only the backup.** A backup nobody has read is a hypothesis, not a
+safety net: give each job a [restore test](#test-the-restore-not-only-the-backup).
 
 **Restoring after the machine is lost.** Configure the same job against the surviving
 destination — the same job name, and the same encryption password if it had one — then rebuild the
@@ -929,7 +976,7 @@ These come from a code review and are tracked as issues.
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **Release readiness:** publishing to Maven Central; releases are on JitPack until then.
-2. **End-user product:** scheduled restore tests, a standalone restore tool, a settings screen.
+2. **End-user product:** a standalone restore tool, a settings screen.
 3. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
 
 ## License

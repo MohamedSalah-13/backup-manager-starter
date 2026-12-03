@@ -7,6 +7,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.source.FileSystemBackupSource;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
@@ -354,6 +355,45 @@ class BackupAutoConfigurationTest {
                     }
                     assertThat(artifactsIn(temp.resolve("backups"))).isEmpty();
                 });
+    }
+
+    // --------------------------------------------- #23 scheduled restore tests
+
+    @Test
+    void bindsARestoreTestOnItsOwnSchedule() {
+        runner.withPropertyValues(fileJobProperties("docs"))
+                .withPropertyValues(
+                        "backup.jobs.docs.schedule.cron=0 30 2 * * *",
+                        "backup.jobs.docs.restore-test.cron=0 0 4 * * SUN",
+                        "backup.jobs.docs.restore-test.method=scratch",
+                        "backup.jobs.docs.restore-test.catch-up-if-missed=true")
+                .run(context -> {
+                    BackupJob job = context.getBean(BackupManager.class).getJob("docs").orElseThrow();
+                    assertThat(job.getRestoreTestSchedule().getCron()).isEqualTo("0 0 4 * * SUN");
+                    assertThat(job.getRestoreTestSchedule().isCatchUpIfMissed()).isTrue();
+                    assertThat(job.getRestoreTestMethod()).isEqualTo(RestoreTest.Method.SCRATCH);
+                    assertThat(job.getSchedule().getCron()).isEqualTo("0 30 2 * * *");
+                });
+    }
+
+    @Test
+    void aJobWithNoRestoreTestScheduleIsTestedOnlyWhenAsked() {
+        runner.withPropertyValues(fileJobProperties("docs")).run(context -> {
+            BackupJob job = context.getBean(BackupManager.class).getJob("docs").orElseThrow();
+            assertThat(job.getRestoreTestSchedule().isAutomatic()).isFalse();
+            assertThat(job.getRestoreTestMethod()).isEqualTo(RestoreTest.Method.READ);
+        });
+    }
+
+    @Test
+    void refusesToCatchUpARestoreTestWithNoSchedule() {
+        runner.withPropertyValues(fileJobProperties("docs"))
+                .withPropertyValues("backup.jobs.docs.restore-test.catch-up-if-missed=true")
+                .run(context -> assertThat(context).getFailure()
+                        .rootCause()
+                        .isInstanceOf(BackupException.Configuration.class)
+                        .hasMessageContaining("Job 'docs'")
+                        .hasMessageContaining("restore-test.catch-up-if-missed"));
     }
 
     private static List<Path> artifactsIn(Path folder) throws IOException {

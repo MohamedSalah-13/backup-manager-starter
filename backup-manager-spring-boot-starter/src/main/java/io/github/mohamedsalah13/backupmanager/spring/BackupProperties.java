@@ -1,5 +1,6 @@
 package io.github.mohamedsalah13.backupmanager.spring;
 
+import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
@@ -173,6 +174,12 @@ public class BackupProperties {
          */
         private Duration shutdownMaxWait = Duration.ofMinutes(1);
 
+        /**
+         * When the job's latest backup is restored to prove it can be, and how. Leave the
+         * schedule unset and it is tested only when asked.
+         */
+        private RestoreTestProperties restoreTest = new RestoreTestProperties();
+
         public boolean isEnabled() {
             return enabled;
         }
@@ -315,6 +322,14 @@ public class BackupProperties {
 
         public void setShutdownMaxWait(Duration shutdownMaxWait) {
             this.shutdownMaxWait = shutdownMaxWait;
+        }
+
+        public RestoreTestProperties getRestoreTest() {
+            return restoreTest;
+        }
+
+        public void setRestoreTest(RestoreTestProperties restoreTest) {
+            this.restoreTest = restoreTest;
         }
     }
 
@@ -778,6 +793,28 @@ public class BackupProperties {
 
         public void setCatchUpDelay(Duration catchUpDelay) {
             this.catchUpDelay = catchUpDelay;
+        }
+    }
+
+    /**
+     * When the job's latest backup is tested by restoring it, on a schedule of its own. Leave
+     * the cron and fixed rate unset for a test that runs only when asked.
+     */
+    public static class RestoreTestProperties extends ScheduleProperties {
+
+        /**
+         * {@code read} decrypts, decompresses and parses the backup through the source without
+         * writing anywhere. {@code scratch} restores it into a throwaway database beside the
+         * live one, then drops it; a source that has no scratch database reads instead.
+         */
+        private RestoreTest.Method method = RestoreTest.Method.READ;
+
+        public RestoreTest.Method getMethod() {
+            return method;
+        }
+
+        public void setMethod(RestoreTest.Method method) {
+            this.method = method;
         }
     }
 
