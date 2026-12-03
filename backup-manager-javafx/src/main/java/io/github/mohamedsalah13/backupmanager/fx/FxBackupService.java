@@ -35,22 +35,39 @@ import java.util.function.Consumer;
 public class FxBackupService {
 
     private final BackupManager manager;
+    private final BackupMessages messages;
 
     private final ReadOnlyBooleanWrapper running = new ReadOnlyBooleanWrapper(false);
-    private final ReadOnlyStringWrapper statusMessage = new ReadOnlyStringWrapper("Idle");
+    private final ReadOnlyStringWrapper statusMessage = new ReadOnlyStringWrapper();
     private final ReadOnlyStringWrapper currentJob = new ReadOnlyStringWrapper("");
     private final ReadOnlyDoubleWrapper progress = new ReadOnlyDoubleWrapper(0);
     private final ObservableList<BackupRecord> history = FXCollections.observableArrayList();
     /** Operations started here and not yet ended. Touched on the FX thread only. */
     private int inFlight;
 
+    /** A service in the machine's language; see {@link BackupMessages#forDefaultLocale()}. */
     public FxBackupService(BackupManager manager) {
+        this(manager, BackupMessages.forDefaultLocale());
+    }
+
+    /**
+     * A service whose status line, and the panes built on it, use {@code messages}: their
+     * language, and right to left for a language written that way.
+     */
+    public FxBackupService(BackupManager manager, BackupMessages messages) {
         this.manager = manager;
+        this.messages = messages;
+        statusMessage.set(messages.text("service.idle"));
         manager.addListener(new UiListener());
     }
 
     public BackupManager getManager() {
         return manager;
+    }
+
+    /** The language of this service, which the panes built on it use too. */
+    public BackupMessages getMessages() {
+        return messages;
     }
 
     // ------------------------------------------------------------- properties
@@ -123,17 +140,17 @@ public class FxBackupService {
             refreshHistory(jobName);
             switch (record.getStatus()) {
                 case FAILED -> {
-                    String reason = record.getErrorMessage() != null ? record.getErrorMessage() : "unknown error";
-                    statusMessage.set("Backup failed: " + reason);
+                    String reason = record.getErrorMessage() != null
+                            ? record.getErrorMessage() : messages.text("service.unknownError");
+                    statusMessage.set(messages.text("service.backupFailed", reason));
                     if (onFailure != null) {
                         onFailure.accept(new BackupException(reason, null, jobName));
                     }
                 }
-                case CANCELLED -> statusMessage.set("Backup cancelled");
+                case CANCELLED -> statusMessage.set(messages.text("service.backupCancelled"));
                 default -> {
-                    statusMessage.set(record.getStatus() == BackupStatus.PARTIAL
-                            ? "Backup complete, but not on every destination"
-                            : "Backup complete");
+                    statusMessage.set(messages.text(record.getStatus() == BackupStatus.PARTIAL
+                            ? "service.backupPartial" : "service.backupComplete"));
                     if (onSuccess != null) {
                         onSuccess.accept(record);
                     }
@@ -141,14 +158,14 @@ public class FxBackupService {
             }
         });
         task.setOnFailed(e -> {
-            statusMessage.set("Backup failed: " + describe(task.getException()));
+            statusMessage.set(messages.text("service.backupFailed", describe(task.getException())));
             if (onFailure != null) {
                 onFailure.accept(task.getException());
             }
         });
-        task.setOnCancelled(e -> statusMessage.set("Backup cancelled"));
+        task.setOnCancelled(e -> statusMessage.set(messages.text("service.backupCancelled")));
 
-        start(jobName, "Starting backup");
+        start(jobName, messages.text("service.startingBackup"));
         runInBackground(task, "backup-" + jobName);
         return task;
     }
@@ -175,19 +192,19 @@ public class FxBackupService {
         };
 
         task.setOnSucceeded(e -> {
-            statusMessage.set("Restore complete");
+            statusMessage.set(messages.text("service.restoreComplete"));
             if (onSuccess != null) {
                 onSuccess.run();
             }
         });
         task.setOnFailed(e -> {
-            statusMessage.set("Restore failed: " + describe(task.getException()));
+            statusMessage.set(messages.text("service.restoreFailed", describe(task.getException())));
             if (onFailure != null) {
                 onFailure.accept(task.getException());
             }
         });
 
-        start("", "Starting restore");
+        start("", messages.text("service.startingRestore"));
         runInBackground(task, "restore-" + recordId);
         return task;
     }
@@ -201,21 +218,20 @@ public class FxBackupService {
             }
         };
         task.setOnSucceeded(e -> {
-            statusMessage.set(Boolean.TRUE.equals(task.getValue())
-                    ? "The backup verified successfully"
-                    : "Verification failed; this backup cannot be restored");
+            statusMessage.set(messages.text(Boolean.TRUE.equals(task.getValue())
+                    ? "service.verified" : "service.notVerified"));
             if (onResult != null) {
                 onResult.accept(task.getValue());
             }
         });
         task.setOnFailed(e -> {
-            statusMessage.set("Verification failed: " + describe(task.getException()));
+            statusMessage.set(messages.text("service.verifyFailed", describe(task.getException())));
             if (onResult != null) {
                 onResult.accept(false);
             }
         });
 
-        start("", "Verifying backup");
+        start("", messages.text("service.verifying"));
         runInBackground(task, "verify-" + recordId);
         return task;
     }
@@ -223,7 +239,7 @@ public class FxBackupService {
     /** Asks a running job to stop at the next checkpoint. */
     public void cancel(String jobName) {
         manager.cancel(jobName);
-        runOnFxThread(() -> statusMessage.set("Cancelling…"));
+        runOnFxThread(() -> statusMessage.set(messages.text("service.cancelling")));
     }
 
     /** Reloads the history list from the catalog. Safe to call from any thread. */
@@ -242,8 +258,7 @@ public class FxBackupService {
 
     private void publish(BackupProgress p) {
         currentJob.set(p.jobName() != null ? p.jobName() : "");
-        String detail = p.detail() != null ? p.detail() : p.phase().getDisplayName();
-        statusMessage.set(p.phase().getDisplayName() + " — " + detail);
+        statusMessage.set(messages.progress(p));
         progress.set(p.isIndeterminate()
                 ? javafx.scene.control.ProgressIndicator.INDETERMINATE_PROGRESS
                 : p.fraction());
@@ -298,9 +313,9 @@ public class FxBackupService {
         }
     }
 
-    private static String describe(Throwable t) {
+    private String describe(Throwable t) {
         if (t == null) {
-            return "unknown error";
+            return messages.text("service.unknownError");
         }
         Throwable root = t;
         while (root.getCause() != null && root.getCause() != root) {

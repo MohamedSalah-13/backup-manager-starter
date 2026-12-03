@@ -2,7 +2,6 @@ package io.github.mohamedsalah13.backupmanager.fx;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
-import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -13,39 +12,49 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-
 /**
  * At-a-glance panel showing each job's last result, next run and total size.
  *
  * <p>Refreshes on a timer so a scheduled backup that runs while the window is open shows
  * up without the user pressing anything. The timeline stops when the pane leaves the scene
  * graph, so a closed window does not keep a timer alive.
+ *
+ * <p>Its texts, dates and sizes are in the language of its {@link BackupMessages}, laid out
+ * right to left for a language written that way.
  */
 public class BackupDashboardPane extends VBox {
 
-    private static final DateTimeFormatter TIMESTAMP =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final Duration DEFAULT_REFRESH = Duration.seconds(15);
 
     private final BackupManager manager;
+    private final BackupMessages messages;
     private final GridPane grid = new GridPane();
     private final Timeline refreshTimer;
 
+    /** A dashboard in the machine's language; see {@link BackupMessages#forDefaultLocale()}. */
     public BackupDashboardPane(BackupManager manager) {
-        this(manager, Duration.seconds(15));
+        this(manager, DEFAULT_REFRESH, BackupMessages.forDefaultLocale());
+    }
+
+    public BackupDashboardPane(BackupManager manager, BackupMessages messages) {
+        this(manager, DEFAULT_REFRESH, messages);
     }
 
     public BackupDashboardPane(BackupManager manager, Duration refreshInterval) {
-        this.manager = manager;
+        this(manager, refreshInterval, BackupMessages.forDefaultLocale());
+    }
 
+    public BackupDashboardPane(BackupManager manager, Duration refreshInterval, BackupMessages messages) {
+        this.manager = manager;
+        this.messages = messages;
+
+        messages.orient(this);
         setSpacing(10);
         setPadding(new Insets(12));
         grid.setHgap(16);
         grid.setVgap(6);
 
-        getChildren().add(new TitledPane("Backup jobs", grid));
+        getChildren().add(new TitledPane(messages.text("dashboard.title"), grid));
 
         refresh();
 
@@ -68,16 +77,16 @@ public class BackupDashboardPane extends VBox {
         grid.getChildren().clear();
 
         int row = 0;
-        grid.add(header("Job"), 0, row);
-        grid.add(header("Last run"), 1, row);
-        grid.add(header("Result"), 2, row);
-        grid.add(header("Next run"), 3, row);
-        grid.add(header("Backups"), 4, row);
+        grid.add(header("dashboard.job"), 0, row);
+        grid.add(header("dashboard.lastRun"), 1, row);
+        grid.add(header("dashboard.result"), 2, row);
+        grid.add(header("dashboard.nextRun"), 3, row);
+        grid.add(header("dashboard.backups"), 4, row);
         row++;
 
         var statuses = manager.status();
         if (statuses.isEmpty()) {
-            grid.add(new Label("No jobs configured."), 0, row, 5, 1);
+            grid.add(new Label(messages.text("dashboard.noJobs")), 0, row, 5, 1);
             return;
         }
 
@@ -87,18 +96,18 @@ public class BackupDashboardPane extends VBox {
             Label name = new Label(status.jobName());
             if (!status.enabled()) {
                 name.setStyle("-fx-text-fill: #6e7781;");
-                name.setText(status.jobName() + " (disabled)");
+                name.setText(messages.text("dashboard.disabled", status.jobName()));
             }
 
             grid.add(name, 0, row);
             grid.add(new Label(status.lastRun() != null
-                    ? TIMESTAMP.format(status.lastRun().atZone(ZoneId.systemDefault()))
-                    : "never"), 1, row);
-            grid.add(resultLabel(status.lastStatus(), status.lastRun(), status.running()), 2, row);
+                    ? messages.dateTimeToMinute(status.lastRun())
+                    : messages.text("dashboard.never")), 1, row);
+            grid.add(resultLabel(status.lastStatus(), status.running()), 2, row);
             grid.add(new Label(status.nextRun() != null
-                    ? TIMESTAMP.format(status.nextRun())
-                    : "manual"), 3, row);
-            grid.add(new Label(String.valueOf(status.totalBackups())), 4, row);
+                    ? messages.dateTimeToMinute(status.nextRun())
+                    : messages.text("dashboard.manual")), 3, row);
+            grid.add(new Label(messages.text("dashboard.count", status.totalBackups())), 4, row);
             row++;
         }
 
@@ -106,30 +115,30 @@ public class BackupDashboardPane extends VBox {
                 .filter(r -> r.getStatus().isRestorable())
                 .mapToLong(r -> r.getStoredSize())
                 .sum();
-        Label footer = new Label("Total stored: " + FileNames.humanSize(totalSize));
+        Label footer = new Label(messages.text("dashboard.totalStored", messages.size(totalSize)));
         footer.setStyle("-fx-font-style: italic; -fx-text-fill: #57606a;");
         grid.add(footer, 0, row, 5, 1);
     }
 
-    private static Label header(String text) {
-        Label label = new Label(text);
+    private Label header(String key) {
+        Label label = new Label(messages.text(key));
         label.setStyle("-fx-font-weight: bold;");
         return label;
     }
 
-    private static Label resultLabel(BackupStatus status, Instant lastRun, boolean running) {
+    private Label resultLabel(BackupStatus status, boolean running) {
         if (running) {
-            Label label = new Label("running…");
+            Label label = new Label(messages.text("dashboard.running"));
             label.setStyle("-fx-text-fill: #0969da; -fx-font-weight: bold;");
             return label;
         }
         if (status == null) {
-            Label label = new Label("no backup yet");
+            Label label = new Label(messages.text("dashboard.noBackupYet"));
             // Never having run is a real problem, not a neutral state.
             label.setStyle("-fx-text-fill: #cf222e;");
             return label;
         }
-        Label label = new Label(status.name().toLowerCase());
+        Label label = new Label(messages.status(status));
         label.setStyle(switch (status) {
             case SUCCESS -> "-fx-text-fill: #1a7f37; -fx-font-weight: bold;";
             case PARTIAL -> "-fx-text-fill: #9a6700; -fx-font-weight: bold;";

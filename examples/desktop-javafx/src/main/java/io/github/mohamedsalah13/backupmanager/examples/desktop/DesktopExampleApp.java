@@ -3,6 +3,7 @@ package io.github.mohamedsalah13.backupmanager.examples.desktop;
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.fx.BackupDashboardPane;
 import io.github.mohamedsalah13.backupmanager.fx.BackupHistoryPane;
+import io.github.mohamedsalah13.backupmanager.fx.BackupMessages;
 import io.github.mohamedsalah13.backupmanager.fx.FxBackupService;
 import io.github.mohamedsalah13.backupmanager.fx.ScheduleEditorPane;
 import javafx.application.Application;
@@ -23,6 +24,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 
 /**
  * Desktop application showing the library end to end: a SQLite database and a documents
@@ -38,6 +40,10 @@ import java.nio.file.Path;
  *
  * <p>Everything it writes lives under {@code ./demo-data}, so deleting that folder resets
  * the example completely.
+ *
+ * <p>The panes are in the machine's language. To see them in Arabic, laid out right to left,
+ * on any machine: {@code mvn javafx:run -Djavafx.args="--lang=ar"}. The example's own
+ * controls above the tabs stay in English.
  */
 public class DesktopExampleApp extends Application {
 
@@ -46,6 +52,7 @@ public class DesktopExampleApp extends Application {
     private static final Path ROOT = Path.of("./demo-data");
 
     private BackupManager manager;
+    private BackupMessages messages;
     private FxBackupService service;
     private DemoDatabase database;
     private Label rowCountLabel;
@@ -70,19 +77,25 @@ public class DesktopExampleApp extends Application {
                 "demo-passphrase-change-me");
 
         manager.start();
-        service = new FxBackupService(manager);
+        String language = getParameters().getNamed().get("lang");
+        messages = language != null
+                ? BackupMessages.forLocale(Locale.forLanguageTag(language))
+                : BackupMessages.forDefaultLocale();
+        service = new FxBackupService(manager, messages);
     }
 
     @Override
     public void start(Stage stage) {
         TabPane tabs = new TabPane(
-                new Tab("Overview", new BackupDashboardPane(manager)),
+                new Tab("Overview", new BackupDashboardPane(manager, messages)),
                 new Tab("History", new BackupHistoryPane(service)),
                 new Tab("Schedule", new ScheduleEditorPane(
-                        manager.getJob("customers-db").orElseThrow().getSchedule())));
+                        manager.getJob("customers-db").orElseThrow().getSchedule(), messages)));
         tabs.getTabs().forEach(tab -> tab.setClosable(false));
 
         BorderPane layout = new BorderPane();
+        // The tabs follow the panes' direction, so Arabic tabs start on the right.
+        layout.setNodeOrientation(messages.getOrientation());
         layout.setTop(buildDemoBar());
         layout.setCenter(tabs);
 

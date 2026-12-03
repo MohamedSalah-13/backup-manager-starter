@@ -5,6 +5,7 @@ import io.github.mohamedsalah13.backupmanager.core.api.BackupSource;
 import io.github.mohamedsalah13.backupmanager.core.api.RestoreContext;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -93,7 +94,7 @@ public class H2BackupSource implements BackupSource {
         Path temp = ctx.getWorkDir().resolve(
                 "h2-dump-" + System.nanoTime() + (format == Format.SQL_SCRIPT ? ".sql" : ".zip"));
         try {
-            ctx.report(BackupPhase.DUMPING, "Exporting H2 database");
+            ctx.report(BackupPhase.DUMPING, ProgressStep.H2_EXPORT.with());
             try (Connection connection = open();
                  Statement statement = connection.createStatement()) {
                 String escaped = temp.toString().replace("'", "''");

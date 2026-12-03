@@ -10,6 +10,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import javafx.application.Platform;
 import javafx.beans.value.ObservableValue;
@@ -31,6 +32,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -49,6 +51,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class FxBackupServiceTest {
 
     private static final String JOB = "erp";
+    /** The texts these tests compare, whatever the language of the machine running them. */
+    static final BackupMessages ENGLISH = BackupMessages.forLocale(Locale.ENGLISH);
 
     @TempDir
     Path temp;
@@ -80,7 +84,7 @@ class FxBackupServiceTest {
                         .maxRetries(0)
                         .build())
                 .build();
-        service = onFx(() -> new FxBackupService(manager));
+        service = onFx(() -> new FxBackupService(manager, ENGLISH));
         onFx(() -> {
             watch("running", service.runningProperty());
             watch("statusMessage", service.statusMessageProperty());
@@ -236,7 +240,8 @@ class FxBackupServiceTest {
         BackupHistoryPane history = onFx(() -> {
             BackupHistoryPane pane = new BackupHistoryPane(service);
             Stage stage = new Stage();
-            stage.setScene(new Scene(new VBox(pane, new BackupDashboardPane(manager), new ScheduleEditorPane()), 1000, 800));
+            stage.setScene(new Scene(new VBox(pane, new BackupDashboardPane(manager, ENGLISH),
+                    new ScheduleEditorPane(Schedule.manual(), ENGLISH)), 1000, 800));
             stage.show();
             service.refreshHistory();
             return pane;

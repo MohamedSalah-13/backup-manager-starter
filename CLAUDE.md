@@ -245,6 +245,26 @@ never reached `call`, on the cancel itself.
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
 
+**Progress names its step; the panes word it.** Every `report` made by the library's own modules
+passes a `ProgressStep` (`ProgressStep.X.with(args)`), never bare text: the English `detail` is
+derived from it and stays what it always was, and `BackupMessages` words it in the pane's
+language. A new step needs its English pattern in the enum and a `progress.<NAME>` line in
+`messages.properties` (equal to that pattern) and in `messages_ar.properties`; `BackupMessagesTest`
+fails otherwise, and `ProgressMessageTest` fails on a plain-text report during a backup or a
+restore. A number of bytes goes in as `ProgressMessage.size(bytes)`, so the reader's units and
+digits format it. The `report` methods that take text stay, for sources outside the library.
+
+**No text in a pane is a literal.** It is a key in `messages.properties`, with the same key and
+the same arguments in `messages_ar.properties`, both `MessageFormat` patterns (a single quote is
+written twice). A pane takes its direction from its `BackupMessages` (`orient`), and whatever is
+written left to right in any language (the cron field, hours then minutes) sets `LEFT_TO_RIGHT`
+itself: in a right-to-left field `0 30 2` shows as `2 30 0`. JavaFX words its own OK and Cancel
+only in the languages it ships, which Arabic is not, so a dialog gets the library's `ButtonType`s.
+`getBundle` falls back to the machine's language before the base bundle, so `libraryBundle`
+re-reads the base one when that happens: English asked for on an Arabic machine is English. A
+history column holds the value (`Instant`, `Long`, `Duration`) and formats it in its cell, so it
+sorts by value.
+
 **Secrets never go on a command line.** `ProcessRunner.writeSecureOptionsFile` exists because
 `--password=` is visible to every user via the process list. It creates the file (failing if it
 exists), restricts it, and only then writes it. On Windows the restriction is an ACL with the
@@ -278,7 +298,9 @@ mocking when adding a source — the failures worth catching are in the actual e
 
 The JavaFX tests run on Monocle's headless platform (`openjfx-monocle`, switched on by the
 surefire `systemPropertyVariables` in the module's POM), so they need no screen and run in CI.
-`FxBackupServiceTest` records every property change made off the FX thread and fails on any. The
+`FxBackupServiceTest` records every property change made off the FX thread and fails on any. A
+test that reads a pane's text passes `FxBackupServiceTest.ENGLISH`, so it passes on a machine in
+any language; `ArabicPanesTest` reads the Arabic ones. The
 desktop example keeps its whole backup configuration in `DemoBackupSetup`, outside the
 `Application` class, so a headless test can run it — worth copying for any UI code that
 configures the library.

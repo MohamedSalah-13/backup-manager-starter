@@ -64,7 +64,8 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 
 **Integrations**
 - Spring Boot starter: auto-configuration, YAML binding, health indicator and Actuator endpoint
-- JavaFX: dashboard, history and schedule-editor panes, plus bindable progress properties
+- JavaFX: dashboard, history and schedule-editor panes, plus bindable progress properties, in
+  English or in Arabic laid out right to left
 
 ## What's New
 
@@ -283,6 +284,34 @@ ended.
 `ScheduleEditorPane` shows the **next five actual run times** while you edit — the quickest way
 to catch a wrong cron expression before a month of missing backups does. Its check box turns the
 catch-up of a missed run, described next, on or off.
+
+The panes are in the machine's language: English, or Arabic laid out right to left. Choose one
+with `BackupMessages` and give the same one to the dashboard and the schedule editor; the history
+pane takes it from the service:
+
+```java
+BackupMessages arabic = BackupMessages.forLocale(Locale.forLanguageTag("ar"));
+FxBackupService service = new FxBackupService(manager, arabic);
+
+new BackupDashboardPane(manager, arabic);
+new BackupHistoryPane(service);
+new ScheduleEditorPane(job.getSchedule(), arabic);
+```
+
+Dates, sizes and counts follow the locale too, digits included: Arabic gets Arabic-Indic digits
+(١٢٣), and `ar-u-nu-latn` keeps Western ones. A language the library does not ship falls back to
+English, not to the machine's language. The cron expression and the time of day stay left to
+right, as they are written. To reword a text, or add a language, pass a bundle of your own; a key
+it lacks comes from the library's
+[messages.properties](backup-manager-javafx/src/main/resources/io/github/mohamedsalah13/backupmanager/fx/messages.properties):
+
+```java
+BackupMessages.forLocale(Locale.FRENCH, ResourceBundle.getBundle("myapp.backup", Locale.FRENCH));
+```
+
+Progress reaches the status line in the same language: every update the library sends names its
+step (`BackupProgress.message()`, a `ProgressStep` and its arguments) beside the English
+`detail`. An error message from a database or a cloud service is shown as it came.
 
 ### Desktop applications that are not always running
 
@@ -683,7 +712,7 @@ readable.
 
 ## Tests
 
-315 tests, including:
+339 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -726,6 +755,8 @@ readable.
 - Rebuilding the catalog from S3, Google Drive and Dropbox and restoring from it
 - `FxBackupService` on a headless JavaFX toolkit: every change on the FX thread, the right
   handler for each outcome, and cancel
+- The panes in Arabic: right to left with the cron field and the time of day left to right,
+  every text translated with the same arguments, and dates and sizes in Arabic-Indic digits
 
 ```bash
 mvn test
@@ -805,8 +836,6 @@ These come from a code review and are tracked as issues.
 
 - **Restores have no timeout.** `cancel(job)` stops one between the backups of a chain only,
   which can leave the target partly restored.
-- **JavaFX screens are English only**
-  ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
 
 ## Roadmap
 
@@ -814,8 +843,8 @@ The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-star
 
 1. **Robustness:** encryption format v2.
 2. **Release readiness:** a first published release.
-3. **End-user product:** Arabic and RTL screens, failure and staleness notifications, scheduled
-   restore tests, a standalone restore tool, a settings screen.
+3. **End-user product:** failure and staleness notifications, scheduled restore tests, a
+   standalone restore tool, a settings screen.
 4. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
 
 ## License

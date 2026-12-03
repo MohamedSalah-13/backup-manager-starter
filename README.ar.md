@@ -63,7 +63,8 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 
 **التكامل**
 - Spring Boot starter: ضبط تلقائي، ربط YAML، مؤشر صحة ونقطة نهاية Actuator
-- JavaFX: شاشات نظرة عامة وسجل ومحرر جدولة، وخصائص تقدم قابلة للربط
+- JavaFX: شاشات نظرة عامة وسجل ومحرر جدولة، وخصائص تقدم قابلة للربط، بالإنجليزية أو بالعربية
+  من اليمين إلى اليسار
 
 ## ما الجديد
 
@@ -319,6 +320,41 @@ runButton.disableProperty().bind(service.runningProperty());
 `ScheduleEditorPane` يعرض **المواعيد الخمسة القادمة فعلياً** أثناء التعديل — أسرع طريقة
 لاكتشاف تعبير cron خاطئ قبل أن يكتشفه غياب النسخ بعد شهر. وفيه مربع اختيار يشغّل تعويض الموعد
 الفائت، الموضّح في القسم التالي، أو يوقفه.
+
+الشاشات بلغة الجهاز: الإنجليزية، أو العربية من اليمين إلى اليسار. اختر اللغة بـ `BackupMessages`
+وأعطِ الكائن نفسه للشاشة العامة ولمحرر الجدولة؛ أما شاشة السجل فتأخذه من الخدمة:
+
+<div dir="ltr">
+
+```java
+BackupMessages arabic = BackupMessages.forLocale(Locale.forLanguageTag("ar"));
+FxBackupService service = new FxBackupService(manager, arabic);
+
+new BackupDashboardPane(manager, arabic);
+new BackupHistoryPane(service);
+new ScheduleEditorPane(job.getSchedule(), arabic);
+```
+
+</div>
+
+التواريخ والأحجام والأعداد تتبع الـ locale أيضاً، ومعها الأرقام: العربية تُكتب بالأرقام العربية
+(١٢٣)، و`ar-u-nu-latn` يُبقي الأرقام الغربية. واللغة التي لا تشحنها المكتبة ترجع إلى الإنجليزية، لا
+إلى لغة الجهاز. ويبقى تعبير cron ووقت اليوم من اليسار إلى اليمين كما يُكتبان. ولتغيير صياغة نص أو
+إضافة لغة، مرّر bundle خاصاً بك؛ وكل مفتاح لا يوجد فيه يُؤخذ من
+[messages.properties](backup-manager-javafx/src/main/resources/io/github/mohamedsalah13/backupmanager/fx/messages.properties)
+في المكتبة:
+
+<div dir="ltr">
+
+```java
+BackupMessages.forLocale(Locale.FRENCH, ResourceBundle.getBundle("myapp.backup", Locale.FRENCH));
+```
+
+</div>
+
+ورسائل التقدم تصل إلى سطر الحالة باللغة نفسها: كل تحديث ترسله المكتبة يحمل اسم خطوته
+(`BackupProgress.message()`، أي `ProgressStep` مع معاملاته) بجانب النص الإنجليزي في `detail`. أما
+رسالة الخطأ القادمة من قاعدة البيانات أو من خدمة سحابية فتُعرض كما جاءت.
 
 ### تطبيقات سطح المكتب التي لا تعمل طوال الوقت
 
@@ -735,7 +771,7 @@ try (Connection connection = open();
 
 ## الاختبارات
 
-315 اختباراً، منها:
+339 اختباراً، منها:
 - دورة تشفير كاملة على 5 ميجابايت، كلمة مرور خاطئة، عبث بالبايتات، عبث بالترويسة، ملف مبتور
 - ملف بُتر عند حد chunk مع نهاية مزوّرة، ونسخة فارغة بكلمة مرور خاطئة، وملفات بالصيغة 1 كتبها
   0.1.0 وما زالت تُفك
@@ -773,6 +809,8 @@ try (Connection connection = open();
 - إعادة بناء الفهرس من S3 و Google Drive و Dropbox والاستعادة منه
 - `FxBackupService` على JavaFX بلا شاشة: كل تغيير على الـ FX thread، والـ handler الصحيح لكل
   نتيجة، والإلغاء
+- الشاشات بالعربية: من اليمين إلى اليسار مع بقاء حقل cron ووقت اليوم من اليسار إلى اليمين، وكل
+  نص مترجم بنفس المعاملات، والتواريخ والأحجام بالأرقام العربية
 
 <div dir="ltr">
 
@@ -860,8 +898,6 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 
 - **الاستعادة بلا مهلة.** و`cancel(job)` يوقفها بين نسخ السلسلة فقط، وقد يترك الهدف مستعاداً
   جزئياً.
-- **شاشات JavaFX بالإنجليزية فقط**
-  ([#15](https://github.com/MohamedSalah-13/backup-manager-starter/issues/15)).
 
 ## خارطة الطريق
 
@@ -869,8 +905,8 @@ manager.restoreLatest("main-db", ProgressCallback.NOOP);
 
 1. **المتانة:** صيغة تشفير v2.
 2. **جاهزية النشر:** أول إصدار منشور.
-3. **منتج للمستخدم النهائي:** شاشات عربية و RTL، تنبيهات عند الفشل والتقادم، اختبار استعادة
-   دوري، أداة استعادة مستقلة، شاشة إعدادات.
+3. **منتج للمستخدم النهائي:** تنبيهات عند الفشل والتقادم، اختبار استعادة دوري، أداة استعادة
+   مستقلة، شاشة إعدادات.
 4. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.
 
 ## الترخيص

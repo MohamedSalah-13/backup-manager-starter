@@ -3,6 +3,8 @@ package io.github.mohamedsalah13.backupmanager.core.api;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressMessage;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 
 import java.nio.file.Path;
 import java.time.Instant;
@@ -160,6 +162,16 @@ public final class BackupContext {
 
     public void report(BackupPhase phase, String detail, long processed, long total) {
         progress.report(jobName, phase, detail, processed, total);
+    }
+
+    /** Reports a step a user interface can word in its own language; see {@link ProgressStep}. */
+    public void report(BackupPhase phase, ProgressMessage message) {
+        progress.report(jobName, phase, message);
+    }
+
+    /** Reports a step a user interface can word in its own language; see {@link ProgressStep}. */
+    public void report(BackupPhase phase, ProgressMessage message, long processed, long total) {
+        progress.report(jobName, phase, message, processed, total);
     }
 
     /**

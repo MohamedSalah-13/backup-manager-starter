@@ -13,6 +13,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupException;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
+import io.github.mohamedsalah13.backupmanager.core.model.ProgressStep;
 import io.github.mohamedsalah13.backupmanager.core.model.StoredLocation;
 import io.github.mohamedsalah13.backupmanager.core.util.Checksums;
 import io.github.mohamedsalah13.backupmanager.core.util.FileNames;
@@ -87,14 +88,14 @@ public class RestoreEngine {
                     throw new InterruptedException("Restore cancelled");
                 }
                 combined.report(job.getName(), BackupPhase.PREPARING,
-                        "Restoring " + (i + 1) + " of " + chain.size() + ": " + link.getFileName());
+                        ProgressStep.RESTORING_LINK.with(i + 1, chain.size(), link.getFileName()));
                 restoreSingle(job, link, opts, workDir, combined, cancelled,
                         // Only the first link may replace existing data; later links merge
                         // into what the earlier ones just wrote.
                         i == 0 && opts.isReplaceExisting());
             }
 
-            combined.report(job.getName(), BackupPhase.DONE, "Restore complete");
+            combined.report(job.getName(), BackupPhase.DONE, ProgressStep.RESTORE_COMPLETE.with());
             listeners.onRestoreCompleted(record);
             log.info("Restored {} for job '{}'", record.getFileName(), job.getName());
 
@@ -104,7 +105,8 @@ public class RestoreEngine {
             throw new BackupException("Restore cancelled", e);
         } catch (Exception e) {
             log.error("Restore of {} failed: {}", record.getFileName(), e.toString(), e);
-            combined.report(job.getName(), BackupPhase.FAILED, BackupEngine.rootMessage(e));
+            combined.report(job.getName(), BackupPhase.FAILED,
+                    ProgressStep.FAILURE.with(BackupEngine.rootMessage(e)));
             listeners.onRestoreFailed(record, e);
             throw e instanceof BackupException be
                     ? be
@@ -121,7 +123,8 @@ public class RestoreEngine {
         Path local = downloadArtifact(job, record, workDir, progress);
 
         if (options.isVerifyChecksum() && record.getChecksum() != null) {
-            progress.report(job.getName(), BackupPhase.VERIFYING, "Verifying " + record.getFileName());
+            progress.report(job.getName(), BackupPhase.VERIFYING,
+                    ProgressStep.VERIFYING_FILE.with(record.getFileName()));
             String actual = Checksums.ofFile(local, record.getChecksumAlgorithm());
             if (!Checksums.matches(record.getChecksum(), actual)) {
                 throw new BackupException.Verification(
@@ -170,7 +173,7 @@ public class RestoreEngine {
             }
             try {
                 progress.report(job.getName(), BackupPhase.PREPARING,
-                        "Fetching " + record.getFileName() + " from " + provider.name());
+                        ProgressStep.FETCHING.with(record.getFileName(), provider.name()));
                 provider.fetch(location.getPath(), local, progress);
                 return local;
             } catch (Exception e) {

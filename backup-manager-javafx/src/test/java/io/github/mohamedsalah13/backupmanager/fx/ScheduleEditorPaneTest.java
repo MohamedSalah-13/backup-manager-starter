@@ -14,6 +14,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
+import static io.github.mohamedsalah13.backupmanager.fx.FxBackupServiceTest.ENGLISH;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** The editor keeps a schedule's catch-up of a missed run (#16), and lets the user change it. */
@@ -34,7 +35,7 @@ class ScheduleEditorPaneTest {
     void editingKeepsTheCatchUpOfTheScheduleItStartedFrom() throws Exception {
         onFx(() -> {
             ScheduleEditorPane pane = new ScheduleEditorPane(
-                    Schedule.dailyAt(2, 30).catchUpIfMissed(Duration.ofMinutes(5)));
+                    Schedule.dailyAt(2, 30).catchUpIfMissed(Duration.ofMinutes(5)), ENGLISH);
 
             assertThat(catchUpBox(pane).isSelected()).isTrue();
             assertThat(pane.getSchedule().getCatchUpDelay()).isEqualTo(Duration.ofMinutes(5));
@@ -50,7 +51,7 @@ class ScheduleEditorPaneTest {
     void theCheckBoxTurnsCatchingUpOffAndOn() throws Exception {
         onFx(() -> {
             ScheduleEditorPane pane = new ScheduleEditorPane(
-                    Schedule.dailyAt(2, 30).catchUpIfMissed(Duration.ofMinutes(5)));
+                    Schedule.dailyAt(2, 30).catchUpIfMissed(Duration.ofMinutes(5)), ENGLISH);
 
             catchUpBox(pane).setSelected(false);
             assertThat(pane.getSchedule().isCatchUpIfMissed()).isFalse();
@@ -64,7 +65,7 @@ class ScheduleEditorPaneTest {
     @Test
     void aManualScheduleHasNothingToCatchUp() throws Exception {
         onFx(() -> {
-            ScheduleEditorPane pane = new ScheduleEditorPane(Schedule.manual());
+            ScheduleEditorPane pane = new ScheduleEditorPane(Schedule.manual(), ENGLISH);
             assertThat(catchUpBox(pane).isDisabled()).isTrue();
 
             radio(pane, "Daily").setSelected(true);
@@ -83,7 +84,7 @@ class ScheduleEditorPaneTest {
     @Test
     void aScheduleThatDoesNotCatchUpStaysThatWay() throws Exception {
         onFx(() -> {
-            ScheduleEditorPane pane = new ScheduleEditorPane(Schedule.every(Duration.ofHours(6)));
+            ScheduleEditorPane pane = new ScheduleEditorPane(Schedule.every(Duration.ofHours(6)), ENGLISH);
 
             assertThat(catchUpBox(pane).isSelected()).isFalse();
             assertThat(pane.getSchedule().isCatchUpIfMissed()).isFalse();
