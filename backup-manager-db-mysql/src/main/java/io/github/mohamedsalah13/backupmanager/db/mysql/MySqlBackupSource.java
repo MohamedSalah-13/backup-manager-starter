@@ -23,6 +23,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
@@ -318,12 +320,42 @@ public class MySqlBackupSource implements BackupSource {
             return;
         }
 
+        createDatabaseIfMissing(targetDatabase);
         if (useNative) {
             ctx.report(BackupPhase.PREPARING, "Restoring with the mysql client");
             restoreWithNativeTool(ctx, in, targetDatabase);
         } else {
             ctx.report(BackupPhase.PREPARING, "Restoring over JDBC");
             restoreWithJdbc(ctx, in, targetDatabase);
+        }
+    }
+
+    /**
+     * Creates the database a restore goes into when the server does not have it, as on a new
+     * server after the old one was lost. A dump holds the tables, not the database around them,
+     * so without this the restore stops at "Unknown database".
+     *
+     * <p>Asked first rather than {@code CREATE DATABASE IF NOT EXISTS}, which needs the CREATE
+     * privilege even when the database is there.
+     */
+    private void createDatabaseIfMissing(String database) throws SQLException {
+        try (Connection connection = config.openServerConnection()) {
+            try (PreparedStatement query = connection.prepareStatement(
+                    "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?")) {
+                query.setString(1, database);
+                try (ResultSet rs = query.executeQuery()) {
+                    if (rs.next()) {
+                        return;
+                    }
+                }
+            }
+            log.info("The database {} does not exist on {}; creating it for the restore", database, describe());
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("CREATE DATABASE " + SqlValueWriter.identifier(database) + " CHARACTER SET utf8mb4");
+            } catch (SQLException e) {
+                throw new SQLException("The database " + database + " does not exist on " + describe()
+                        + " and could not be created: " + e.getMessage(), e.getSQLState(), e.getErrorCode(), e);
+            }
         }
     }
 
@@ -341,8 +373,11 @@ public class MySqlBackupSource implements BackupSource {
 
     private void restoreWithJdbc(RestoreContext ctx, InputStream in, String targetDatabase)
             throws Exception {
-        try (Connection connection = config.openConnection()) {
-            if (!targetDatabase.equals(connection.getCatalog())) {
+        // Not openConnection(): its URL names the database the backup came from, which a
+        // restore onto another database or another server must not need.
+        try (Connection connection = config.openServerConnection()) {
+            String originalCatalog = connection.getCatalog();
+            if (!targetDatabase.equals(originalCatalog)) {
                 connection.setCatalog(targetDatabase);
             }
             boolean originalAutoCommit = connection.getAutoCommit();
@@ -356,6 +391,11 @@ public class MySqlBackupSource implements BackupSource {
                         runner.getExecuted(), runner.getFailed());
             } finally {
                 connection.setAutoCommit(originalAutoCommit);
+                // Blank when the connection had no database to begin with.
+                if (originalCatalog != null && !originalCatalog.isBlank() && !originalCatalog.equals(targetDatabase)) {
+                    // A pooled connection goes back to the application, which expects its own database.
+                    connection.setCatalog(originalCatalog);
+                }
             }
         }
     }

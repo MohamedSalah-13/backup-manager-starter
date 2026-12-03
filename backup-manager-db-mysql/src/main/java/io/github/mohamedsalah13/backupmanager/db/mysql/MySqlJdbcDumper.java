@@ -16,9 +16,11 @@ import java.sql.Statement;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -142,18 +144,21 @@ class MySqlJdbcDumper {
             dumpTable(connection, out, table);
         }
 
-        // Views come after tables because a view's definition references them.
-        for (String view : views) {
+        // Before the views: the server checks that the functions a view calls exist when the
+        // view is created. A routine's body is only checked when it runs, so it can come first.
+        if (config.isIncludeRoutines() && !config.isDataOnly()) {
+            dumpRoutines(connection, out, "PROCEDURE");
+            dumpRoutines(connection, out, "FUNCTION");
+        }
+
+        // Views come after the tables and routines they reference, and after the views they read.
+        for (String view : inDependencyOrder(connection, views)) {
             ctx.checkCancelled();
             dumpView(connection, out, view);
         }
 
         if (config.isIncludeTriggers() && !config.isDataOnly()) {
             dumpTriggers(connection, out);
-        }
-        if (config.isIncludeRoutines() && !config.isDataOnly()) {
-            dumpRoutines(connection, out, "PROCEDURE");
-            dumpRoutines(connection, out, "FUNCTION");
         }
 
         writeFooter(out);
@@ -226,6 +231,53 @@ class MySqlJdbcDumper {
         tables.sort(String::compareTo);
         views.sort(String::compareTo);
         outsideSnapshot.sort(String::compareTo);
+    }
+
+    /**
+     * Orders the views so each comes after the views it reads: the server checks a view's
+     * references when it is created, so name order fails for a view that reads a later one.
+     *
+     * <p>{@code information_schema.VIEW_TABLE_USAGE} would say exactly which views a view reads,
+     * but MariaDB and MySQL before 8.0.13 do not have it. The definitions are searched for the
+     * other views' quoted names instead. A false match, such as a column named after a view,
+     * only moves a view later; if the matches go round in a circle the rest keep name order.
+     */
+    private List<String> inDependencyOrder(Connection connection, List<String> views) throws SQLException {
+        if (views.size() < 2 || config.isDataOnly()) {
+            return views;
+        }
+        Map<String, String> definitions = new HashMap<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT TABLE_NAME, VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?")) {
+            statement.setString(1, connection.getCatalog());
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    definitions.put(rs.getString(1), rs.getString(2));
+                }
+            }
+        }
+
+        List<String> ordered = new ArrayList<>();
+        List<String> pending = new ArrayList<>(views);
+        while (!pending.isEmpty()) {
+            List<String> ready = new ArrayList<>();
+            for (String view : pending) {
+                String definition = definitions.getOrDefault(view, "");
+                boolean readsAnother = pending.stream()
+                        .filter(other -> !other.equals(view))
+                        .anyMatch(other -> definition.contains(SqlValueWriter.identifier(other)));
+                if (!readsAnother) {
+                    ready.add(view);
+                }
+            }
+            if (ready.isEmpty()) {
+                ordered.addAll(pending);
+                break;
+            }
+            ordered.addAll(ready);
+            pending.removeAll(ready);
+        }
+        return ordered;
     }
 
     /** MariaDB reports a system-versioned table under a type of its own. */

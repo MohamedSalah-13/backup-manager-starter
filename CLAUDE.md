@@ -41,8 +41,8 @@ Java 21, Maven 3.9+. There is no linter configured.
 
 CI (`.github/workflows/ci.yml`) runs `mvn -B -ntp verify` on `ubuntu-latest` and
 `windows-latest` for every pull request and every push to `main`. Ubuntu is the only place the
-MySQL and MariaDB tests run, in Docker; on Windows `MySqlTestServer` sees that Docker runs Windows
-containers and skips them. A test that only fails on Linux (a path, a `sh` script, file
+MySQL, MariaDB and S3 tests run, in Docker; on Windows `MySqlTestServer` and
+`S3StorageProviderTest` see that Docker runs Windows containers and skip them. A test that only fails on Linux (a path, a `sh` script, file
 permissions) shows up there and nowhere on a Windows workstation, so read the Ubuntu job before
 assuming a failure is flaky.
 
@@ -141,10 +141,19 @@ never deletes anything.
 written by `BackupEngine.publishManifests` after verification and removed with the artifact. It
 is what lets `CatalogRebuilder` rebuild the catalog from a destination alone. Two things it
 depends on: `StorageProvider.list` must report a path whose last segment is the stored file's
-real name and which `fetch`/`exists` accept, and a rebuild always rewrites a record's location to
-where the copy was actually found, because the path a manifest recorded can be stale (a local
-destination stores absolute paths). The envelope has a `formatVersion`; bump it only when an
-older reader would misread the file.
+real name and which `fetch`, `exists` and `delete` accept, the same form `store` returns (on S3
+the whole key, `keyPrefix` included: a key with the prefix stripped was taken for one that still
+had it whenever the job's folder had the prefix's name, `erp/erp/...`); and a rebuild always
+rewrites a record's location to where the copy was actually found, because the path a manifest
+recorded can be stale (a local destination stores absolute paths). The envelope has a
+`formatVersion`; bump it only when an older reader would misread the file.
+
+**A destination answers "not there" the same way everywhere.** `fetch` of a missing artifact
+throws `FileNotFoundException`, `exists` returns false only when the artifact is missing and
+throws on any other error, and `delete` of something already gone succeeds: retention deletes
+copies someone may have removed by hand, and a provider that throws there keeps that record for
+ever (Dropbox did). Read "not found" from the SDK's typed error (Dropbox's `LookupError`), never
+from the message text.
 
 **An unreadable file never fails a file backup** (`FileSystemBackupSource.archiveFile`). A TAR
 header states the size before the content, so the first block is read *before* the header is
@@ -162,7 +171,17 @@ commits implicitly (any DDL, `LOCK TABLES`). The connection may be borrowed from
 application's pool, so autocommit and the isolation level are put back in a `finally`. Tables
 are listed from `information_schema.TABLES`, not `DatabaseMetaData.getTables`: drivers disagree
 on table type names (Connector/J has no `"BASE TABLE"`), and an unknown type matches nothing,
-which once made this dump empty and successful.
+which once made this dump empty and successful. The script's order is what a restore can
+replay: tables with their rows, then routines, then views (`inDependencyOrder`, each after the
+views it reads), then triggers, so loading the rows fires no trigger. The server checks what a
+view refers to when the view is created, but not a routine's body.
+
+**A MySQL restore must not need the database it restores into.** After a lost server it is
+gone, so `MySqlBackupSource.restore` creates it when `information_schema.SCHEMATA` lacks it, and
+the JDBC path connects through `MySqlConfig.openServerConnection()`, whose URL names no database,
+then `setCatalog`s the target. The connection may be the application's pooled one, so its
+catalog is put back in `finally`; on a connection opened with no database `getCatalog()` is
+blank, and `setCatalog("")` fails.
 
 **The native command lines are built for the installed vendor** (`MySqlToolVersion`, read from
 `--version`). MySQL's and MariaDB's `mysqldump` and `mysql` share names, not options, and either
@@ -195,6 +214,12 @@ verification: a run whose copies are stored must not be failed by its deadline.
 at the deadline or on cancel. A timed `waitFor` alone is not enough, because stdout is read to
 the end first, and a tool that hangs while holding its output open (a `--version` probe, a dump
 waiting on a lock) never reaches it.
+
+**`backupNow` returns a failed run instead of throwing**, as a record with status `FAILED` or
+`CANCELLED`. A caller that only looks at whether the call returned reports every failure as a
+success; `FxBackupService` did. It reads the record's status, and each of its operations is an
+`Operation` that ends once (`inFlight`, then `running`), when `call` returns or, if the thread
+never reached `call`, on the cancel itself.
 
 **Partial success is not failure.** One unreachable destination yields `PARTIAL` and keeps the
 copies that succeeded; only `requireAllDestinations(true)` escalates to `FAILED`.
@@ -230,10 +255,21 @@ several backups for one job sleep ~1100 ms between them to avoid name collisions
 `FileDatabaseBackupTest` drives real SQLite and H2 databases, not mocks. Prefer that over
 mocking when adding a source — the failures worth catching are in the actual engine behaviour.
 
-There are no JavaFX tests in the library module: `javafx-*` is `provided` scope and no
-toolkit runs in CI. The desktop example works around this by keeping its whole backup
-configuration in `DemoBackupSetup`, outside the `Application` class, so a headless test can
-run it — worth copying for any UI code that configures the library.
+The JavaFX tests run on Monocle's headless platform (`openjfx-monocle`, switched on by the
+surefire `systemPropertyVariables` in the module's POM), so they need no screen and run in CI.
+`FxBackupServiceTest` records every property change made off the FX thread and fails on any. The
+desktop example keeps its whole backup configuration in `DemoBackupSetup`, outside the
+`Application` class, so a headless test can run it — worth copying for any UI code that
+configures the library.
+
+The cloud destinations are tested through their real SDKs. S3 runs against S3Mock
+(`adobe/s3mock`, pinned) in Docker, or a service named by `-Dbackup.test.s3=http://host:port`
+with `.user` and `.password`; MinIO's images can no longer be pulled without an account.
+Dropbox runs against `FakeDropbox`, an `HttpRequestor` handed to `DbxRequestConfig`, and Google
+Drive against `FakeDrive`, a `MockHttpTransport`. The fakes answer the HTTP calls the SDK makes,
+so they check what the provider sends (paths, chunk sizes, query escaping) and can fail a given
+call (`failNext`); they follow the services' documentation, so a change on Dropbox's or
+Google's side does not show up here.
 
 Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
 
@@ -250,6 +286,9 @@ and override `findServer()`, so a test added to the parent runs against both ser
 creates and drops its own `bm_test_*` databases. `MySqlToolFallbackTest` stands in for a broken
 `mysqldump` with a generated script (`.cmd` on Windows, `sh` elsewhere). To put a write at an exact point of a dump, hook the
 `ProgressCallback`: the dumper reports each table before it reads it, on the worker thread.
+`MySqlRoundTripTest` takes a whole database (a trigger, a procedure, a function, views on views,
+Arabic text, every byte value) out through each path and, with the source dropped, back in; a
+schema object the dump writes in an order the server refuses shows up there.
 
 `examples/` is in the reactor on purpose, so the samples cannot drift from the API. Both
 examples run with no external setup; see `examples/README.md`.

@@ -322,8 +322,10 @@ public class S3StorageProvider implements StorageProvider {
                         .prefix(searchPrefix)
                         .continuationToken(continuationToken)
                         .build());
+                // The whole key, the form store() returns. Without the prefix, a path whose first
+                // folder has the prefix's name ("erp/erp/...") was taken for one that already had it.
                 response.contents().forEach(object -> entries.add(RemoteEntry.file(
-                        stripPrefix(object.key()), object.size(), object.lastModified())));
+                        object.key(), object.size(), object.lastModified())));
                 // Results arrive in pages of 1000; without this loop a long history is truncated.
                 continuationToken = Boolean.TRUE.equals(response.isTruncated())
                         ? response.nextContinuationToken() : null;
@@ -340,10 +342,6 @@ public class S3StorageProvider implements StorageProvider {
             return keyPrefix;
         }
         return remotePath.startsWith(keyPrefix) ? remotePath : keyPrefix + remotePath;
-    }
-
-    private String stripPrefix(String key) {
-        return keyPrefix.isEmpty() || !key.startsWith(keyPrefix) ? key : key.substring(keyPrefix.length());
     }
 
     @Override

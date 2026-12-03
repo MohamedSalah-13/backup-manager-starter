@@ -7,10 +7,14 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupPhase;
 import com.dropbox.core.DbxException;
 import com.dropbox.core.DbxRequestConfig;
 import com.dropbox.core.v2.DbxClientV2;
+import com.dropbox.core.v2.files.DeleteErrorException;
+import com.dropbox.core.v2.files.DownloadErrorException;
 import com.dropbox.core.v2.files.FileMetadata;
 import com.dropbox.core.v2.files.FolderMetadata;
 import com.dropbox.core.v2.files.GetMetadataErrorException;
+import com.dropbox.core.v2.files.ListFolderErrorException;
 import com.dropbox.core.v2.files.ListFolderResult;
+import com.dropbox.core.v2.files.LookupError;
 import com.dropbox.core.v2.files.Metadata;
 import com.dropbox.core.v2.files.UploadSessionCursor;
 import com.dropbox.core.v2.files.WriteMode;
@@ -18,6 +22,7 @@ import com.dropbox.core.v2.users.SpaceUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -48,10 +53,14 @@ public class DropboxStorageProvider implements StorageProvider {
     private final String name;
     private final DbxClientV2 client;
     private final String rootPath;
+    private final long simpleUploadLimit;
+    private final int chunkSize;
 
     private DropboxStorageProvider(Builder b) {
         this.name = b.name;
         this.rootPath = normaliseFolder(b.rootPath);
+        this.simpleUploadLimit = b.simpleUploadLimit;
+        this.chunkSize = b.chunkSize;
         this.client = b.client != null ? b.client : buildClient(b);
     }
 
@@ -101,7 +110,7 @@ public class DropboxStorageProvider implements StorageProvider {
             client.users().getCurrentAccount();
         } catch (DbxException e) {
             throw new BackupException.Storage(name,
-                    "Could not authenticate with Dropbox: " + e.getMessage(), e);
+                    "Could not authenticate with Dropbox: " + reason(e), e);
         }
     }
 
@@ -111,13 +120,13 @@ public class DropboxStorageProvider implements StorageProvider {
         long size = Files.size(localFile);
 
         try (InputStream in = Files.newInputStream(localFile)) {
-            FileMetadata metadata = size > SIMPLE_UPLOAD_LIMIT
+            FileMetadata metadata = size > simpleUploadLimit
                     ? uploadInSession(in, target, size, progress)
                     : uploadDirectly(in, target, size, progress);
             log.info("Uploaded {} to Dropbox ({} bytes)", metadata.getPathDisplay(), metadata.getSize());
             return metadata.getPathLower();
         } catch (DbxException e) {
-            throw new IOException("Dropbox upload of " + target + " failed: " + e.getMessage(), e);
+            throw new IOException("Dropbox upload of " + target + " failed: " + reason(e), e);
         }
     }
 
@@ -134,7 +143,7 @@ public class DropboxStorageProvider implements StorageProvider {
 
     private FileMetadata uploadInSession(InputStream in, String target, long size,
                                          ProgressCallback progress) throws IOException, DbxException {
-        byte[] buffer = new byte[CHUNK_SIZE];
+        byte[] buffer = new byte[chunkSize];
 
         int first = in.readNBytes(buffer, 0, buffer.length);
         String sessionId = client.files().uploadSessionStart()
@@ -190,8 +199,13 @@ public class DropboxStorageProvider implements StorageProvider {
         try (OutputStream out = Files.newOutputStream(localTarget)) {
             client.files().download(absolutePath(remotePath)).download(out);
             progress.report(name, BackupPhase.PREPARING, "Downloaded from Dropbox");
+        } catch (DownloadErrorException e) {
+            if (e.errorValue.isPath() && isNotFound(e.errorValue.getPathValue())) {
+                throw new FileNotFoundException("Dropbox has nothing at " + absolutePath(remotePath));
+            }
+            throw new IOException("Dropbox download of " + remotePath + " failed: " + reason(e), e);
         } catch (DbxException e) {
-            throw new IOException("Dropbox download of " + remotePath + " failed: " + e.getMessage(), e);
+            throw new IOException("Dropbox download of " + remotePath + " failed: " + reason(e), e);
         }
     }
 
@@ -201,9 +215,12 @@ public class DropboxStorageProvider implements StorageProvider {
             client.files().getMetadata(absolutePath(remotePath));
             return true;
         } catch (GetMetadataErrorException e) {
-            return false;
+            if (e.errorValue.isPath() && isNotFound(e.errorValue.getPathValue())) {
+                return false;
+            }
+            throw new IOException("Could not check whether " + remotePath + " exists: " + reason(e), e);
         } catch (DbxException e) {
-            throw new IOException("Could not check whether " + remotePath + " exists: " + e.getMessage(), e);
+            throw new IOException("Could not check whether " + remotePath + " exists: " + reason(e), e);
         }
     }
 
@@ -211,10 +228,16 @@ public class DropboxStorageProvider implements StorageProvider {
     public void delete(String remotePath) throws IOException {
         try {
             client.files().deleteV2(absolutePath(remotePath));
-        } catch (GetMetadataErrorException e) {
-            log.debug("Nothing to delete at {}", remotePath);
+        } catch (DeleteErrorException e) {
+            // Already gone, removed by hand for one, is what a delete wants. Failing here kept
+            // retention from ever dropping that backup from the catalog.
+            if (e.errorValue.isPathLookup() && isNotFound(e.errorValue.getPathLookupValue())) {
+                log.debug("Nothing to delete at {}", remotePath);
+                return;
+            }
+            throw new IOException("Could not delete " + remotePath + " from Dropbox: " + reason(e), e);
         } catch (DbxException e) {
-            throw new IOException("Could not delete " + remotePath + " from Dropbox: " + e.getMessage(), e);
+            throw new IOException("Could not delete " + remotePath + " from Dropbox: " + reason(e), e);
         }
     }
 
@@ -241,14 +264,33 @@ public class DropboxStorageProvider implements StorageProvider {
                 // Long histories arrive in pages; without this the listing is silently short.
                 result = client.files().listFolderContinue(result.getCursor());
             }
-        } catch (DbxException e) {
+        } catch (ListFolderErrorException e) {
             // An empty backup folder that does not exist yet is not an error.
-            if (e.getMessage() != null && e.getMessage().contains("not_found")) {
+            if (e.errorValue.isPath() && isNotFound(e.errorValue.getPathValue())) {
                 return List.of();
             }
-            throw new IOException("Could not list the Dropbox folder " + folder + ": " + e.getMessage(), e);
+            throw new IOException("Could not list the Dropbox folder " + folder + ": " + reason(e), e);
+        } catch (DbxException e) {
+            throw new IOException("Could not list the Dropbox folder " + folder + ": " + reason(e), e);
         }
         return entries;
+    }
+
+    private static boolean isNotFound(LookupError error) {
+        return error != null && error.isNotFound();
+    }
+
+    /**
+     * What went wrong, in words. The SDK's rate-limit and server errors carry no message, which
+     * left the log saying "failed: null".
+     */
+    private static String reason(DbxException e) {
+        String message = e.getMessage();
+        String kind = e.getClass().getSimpleName();
+        if (e instanceof com.dropbox.core.RateLimitException limited) {
+            return kind + ", retry after " + limited.getBackoffMillis() + " ms";
+        }
+        return message == null || message.isBlank() ? kind : message;
     }
 
     @Override
@@ -260,7 +302,7 @@ public class DropboxStorageProvider implements StorageProvider {
             }
             return -1L;
         } catch (DbxException e) {
-            log.debug("Could not read the Dropbox quota: {}", e.getMessage());
+            log.debug("Could not read the Dropbox quota: {}", reason(e));
             return -1L;
         }
     }
@@ -302,6 +344,8 @@ public class DropboxStorageProvider implements StorageProvider {
         private String appSecret;
         private String rootPath = "/backups";
         private DbxClientV2 client;
+        private long simpleUploadLimit = SIMPLE_UPLOAD_LIMIT;
+        private int chunkSize = CHUNK_SIZE;
 
         public Builder name(String name) {
             this.name = name;
@@ -335,6 +379,18 @@ public class DropboxStorageProvider implements StorageProvider {
 
         public Builder client(DbxClientV2 client) {
             this.client = client;
+            return this;
+        }
+
+        /** Size above which an upload goes through a session; lowered by the tests. */
+        Builder simpleUploadLimit(long bytes) {
+            this.simpleUploadLimit = bytes;
+            return this;
+        }
+
+        /** Bytes per session chunk, a multiple of 4 MB; lowered by the tests. */
+        Builder chunkSize(int bytes) {
+            this.chunkSize = bytes;
             return this;
         }
 
