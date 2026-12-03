@@ -17,6 +17,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.time.ZoneId;
 import java.util.Arrays;
@@ -74,8 +75,16 @@ public class BackupNotificationAutoConfiguration {
     private static void addChannels(BackupNotifier.Builder builder, BackupNotificationProperties properties) {
         BackupNotificationProperties.Webhook webhook = properties.getWebhook();
         if (present(webhook.getUrl())) {
+            URI url;
             try {
-                builder.channel(WebhookChannel.builder(URI.create(webhook.getUrl().strip()))
+                url = new URI(webhook.getUrl().strip());
+            } catch (URISyntaxException e) {
+                // The JDK's message quotes the whole URL, and its path is often the secret.
+                throw new BackupException.Configuration("backup.notifications.webhook.url: not a valid URL ("
+                        + e.getReason() + " at character " + (e.getIndex() + 1) + ")", null);
+            }
+            try {
+                builder.channel(WebhookChannel.builder(url)
                         .headers(webhook.getHeaders())
                         .textField(webhook.getTextField())
                         .timeout(orDefault(webhook.getTimeout()))

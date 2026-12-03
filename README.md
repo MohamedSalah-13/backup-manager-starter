@@ -794,7 +794,7 @@ readable.
 
 ## Tests
 
-383 tests, including:
+384 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting

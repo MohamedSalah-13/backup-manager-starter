@@ -18,6 +18,8 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
@@ -132,6 +134,33 @@ class BackupNotificationAutoConfigurationTest {
             assertThat(context.getStartupFailure()).rootCause()
                     .hasMessageContaining("unknown event 'broken'");
         });
+    }
+
+    @Test
+    void aMalformedUrlOrTokenStopsTheApplicationWithoutRepeatingIt() {
+        runner.withPropertyValues("backup.notifications.webhook.url=https://hooks.example.com/hooks/hidden part")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure()).rootCause()
+                            .hasMessageContaining("backup.notifications.webhook.url")
+                            .hasMessageContaining("not a valid URL");
+                    assertThat(everything(context.getStartupFailure())).doesNotContain("hidden");
+                });
+        runner.withPropertyValues("backup.notifications.telegram.bot-token=123456:hidden part",
+                "backup.notifications.telegram.chat-id=42").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause()
+                    .hasMessageContaining("backup.notifications.telegram")
+                    .hasMessageContaining("token");
+            assertThat(everything(context.getStartupFailure())).doesNotContain("hidden");
+        });
+    }
+
+    /** The whole failure as it would reach a log: every message and every cause. */
+    private static String everything(Throwable failure) {
+        StringWriter out = new StringWriter();
+        failure.printStackTrace(new PrintWriter(out));
+        return out.toString();
     }
 
     @Test

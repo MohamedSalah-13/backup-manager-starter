@@ -9,7 +9,7 @@ are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked f
 #15 and #16. Phase 4 is under way: #16 and #15 are merged, #17 is done on its branch, and #23,
 #18 and #19 are open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
 0.4.0-SNAPSHOT, and none of #15, #16 or #17 is in a release yet. Publishing to Maven Central is
-now a goal of its own. A full local build of this branch on Windows passed: 376 tests, 34 of
+now a goal of its own. A full local build of this branch on Windows passed: 377 tests, 34 of
 them skipped, without the 7 S3 tests; the MySQL, MariaDB and S3 tests need Docker, which CI on
 Ubuntu has.
 
@@ -70,7 +70,7 @@ Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 383 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 384 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -127,7 +127,7 @@ Known limitation with no issue:
 - 2026-12-03 (e11a806): No code changes since 184bd20; only this file changed (#48). Remaining
   items and open questions unchanged; #24's checkboxes are still all unticked.
 - 2026-12-03 (e11a806, feat/17-notifications): #17 done on its branch: the module
-  `backup-manager-notify` and `backup.notifications` in the starter; 383 tests. #24's
+  `backup-manager-notify` and `backup.notifications` in the starter; 384 tests. #24's
   checkboxes ticked for #1–#16. Maven Central answered as a goal: added to Remaining and to the
   README roadmap, which no longer lists encryption v2 (done in 0.2.0). Two open questions
   closed; 8 remaining.

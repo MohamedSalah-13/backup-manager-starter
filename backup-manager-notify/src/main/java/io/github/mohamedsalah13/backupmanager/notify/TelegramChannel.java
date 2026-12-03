@@ -37,7 +37,7 @@ public final class TelegramChannel implements NotificationChannel {
 
     private final String token;
     private final String chatId;
-    private final URI api;
+    private final URI sendMessage;
     private final Duration timeout;
     private final HttpClient http;
 
@@ -57,8 +57,15 @@ public final class TelegramChannel implements NotificationChannel {
             throw new IllegalArgumentException("The timeout must be positive");
         }
         this.token = botToken.strip();
+        // Checked here, and without the token in the message: a character a URL cannot carry
+        // would otherwise fail every send with an error that quotes the whole URL, token and all.
+        if (!token.matches("[A-Za-z0-9:_-]+")) {
+            throw new IllegalArgumentException("The Telegram bot token holds a character no token has; "
+                    + "it looks like 123456789:AAH…, as BotFather gives it");
+        }
         this.chatId = chatId.strip();
-        this.api = Objects.requireNonNull(apiBase, "apiBase");
+        this.sendMessage = URI.create(Objects.requireNonNull(apiBase, "apiBase").toString().replaceAll("/+$", "")
+                + "/bot" + token + "/sendMessage");
         this.timeout = timeout;
         this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
     }
@@ -80,8 +87,7 @@ public final class TelegramChannel implements NotificationChannel {
         body.put("text", message(notification));
         body.put("disable_web_page_preview", true);
 
-        URI url = URI.create(api.toString().replaceAll("/+$", "") + "/bot" + token + "/sendMessage");
-        HttpRequest request = HttpRequest.newBuilder(url)
+        HttpRequest request = HttpRequest.newBuilder(sendMessage)
                 .timeout(timeout)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body)))
