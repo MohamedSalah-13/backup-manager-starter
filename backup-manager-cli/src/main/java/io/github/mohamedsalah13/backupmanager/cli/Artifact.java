@@ -10,8 +10,10 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
 
 import java.io.BufferedInputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -134,14 +136,37 @@ final class Artifact {
      * The payload, decrypted and decompressed. Every chunk is authenticated as it is read, so a
      * wrong key or a changed byte fails the read.
      */
-    InputStream openPayload(Encryptor encryptor) throws IOException {
+    Payload openPayload(Encryptor encryptor) throws IOException {
         InputStream in = new BufferedInputStream(Files.newInputStream(file), 1 << 16);
         try {
             InputStream decrypted = record.isEncrypted() ? encryptor.decrypt(in) : in;
-            return Compressors.byId(record.getCompressorId()).decompress(decrypted);
+            return new Payload(Compressors.byId(record.getCompressorId()).decompress(decrypted), decrypted);
         } catch (IOException | RuntimeException e) {
             in.close();
             throw e;
+        }
+    }
+
+    /**
+     * The decoded content, and the decrypted stream under it.
+     *
+     * @param content   what the backup holds, decompressed
+     * @param decrypted the stream the codec reads; a codec may stop before its end
+     */
+    record Payload(InputStream content, InputStream decrypted) implements Closeable {
+
+        /**
+         * Reads whatever the codec left of the decrypted stream. A ZIP reader stops at the end
+         * of its entry and never reads the directory after it, and a chunk that is never read is
+         * never authenticated: only reading to the end checks the last one.
+         */
+        void drain() throws IOException {
+            decrypted.transferTo(OutputStream.nullOutputStream());
+        }
+
+        @Override
+        public void close() throws IOException {
+            content.close();
         }
     }
 

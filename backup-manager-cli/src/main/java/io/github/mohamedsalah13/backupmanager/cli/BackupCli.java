@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.temporal.ChronoUnit;
@@ -221,8 +222,8 @@ public final class BackupCli {
                 .encryptorFor(artifact, args.value("--password-env"), args.value("--key-file"));
         long files = -1;
         CountingInput counted;
-        try (InputStream payload = artifact.openPayload(encryptor)) {
-            counted = new CountingInput(payload);
+        try (Artifact.Payload payload = artifact.openPayload(encryptor)) {
+            counted = new CountingInput(payload.content());
             if (artifact.payloadName().toLowerCase(Locale.ROOT).endsWith(".tar")) {
                 files = 0;
                 TarArchiveInputStream tar = new TarArchiveInputStream(counted);
@@ -233,8 +234,10 @@ public final class BackupCli {
                     }
                 }
             }
-            // To the very end: the last chunks are authenticated only when they are read.
+            // To the very end, of the content and of what was decrypted: a chunk is
+            // authenticated only when it is read.
             counted.transferTo(OutputStream.nullOutputStream());
+            payload.drain();
         }
         row("Content", FileNames.humanSize(counted.count) + " decoded to the end"
                 + (artifact.record().isEncrypted() ? ", every chunk authenticated" : ""));
@@ -278,8 +281,12 @@ public final class BackupCli {
             throw new UsageException(artifact.file().getFileName() + " is stored with no compression or"
                     + " encryption, so it is its content already; copy it, or name another file with -o");
         }
-        if (Files.exists(output) && !args.has("--force")) {
+        if (Files.exists(output, LinkOption.NOFOLLOW_LINKS) && !args.has("--force")) {
             throw new UsageException(output + " exists; pass --force to replace it");
+        }
+        Path folder = output.getParent();
+        if (folder == null || !Files.isDirectory(folder)) {
+            throw new UsageException("No folder " + folder + " to write " + output.getFileName() + " into");
         }
         if (!checksumHolds(artifact)) {
             return FAILED;
@@ -287,18 +294,21 @@ public final class BackupCli {
         Encryptor encryptor = new Secrets(environment, prompt)
                 .encryptorFor(artifact, args.value("--password-env"), args.value("--key-file"));
 
-        // Written aside and moved into place at the end, so a backup that fails half-way
-        // never leaves a file that looks complete.
-        Path partial = output.resolveSibling(output.getFileName() + ".part");
+        // Written aside and moved into place at the end, so a backup that fails half-way never
+        // leaves a file that looks complete. The file aside is created new, under a name no
+        // other file has: a fixed one could be someone's file, a link, or the backup itself.
+        Path partial = Files.createTempFile(folder, output.getFileName() + ".", ".part");
         long bytes;
-        try (InputStream payload = artifact.openPayload(encryptor);
-             OutputStream target = Files.newOutputStream(partial)) {
-            bytes = payload.transferTo(target);
-        } catch (IOException | RuntimeException e) {
+        try {
+            try (Artifact.Payload payload = artifact.openPayload(encryptor);
+                 OutputStream target = Files.newOutputStream(partial)) {
+                bytes = payload.content().transferTo(target);
+                payload.drain();
+            }
+            Files.move(partial, output, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
             Files.deleteIfExists(partial);
-            throw e;
         }
-        Files.move(partial, output, StandardCopyOption.REPLACE_EXISTING);
         out.println("Wrote " + output + " (" + FileNames.humanSize(bytes) + ")");
         String hint = hintFor(artifact.payloadName());
         if (hint != null) {

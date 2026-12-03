@@ -84,7 +84,7 @@ and S3 tests need Docker, which CI on Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 432 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 434 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -158,5 +158,6 @@ Known limitation with no issue:
   history fix merged as #51. #18 done on its branch: the module `backup-manager-cli`, a
   standalone tool that inspects, verifies, extracts and restores a backup from its file and
   password alone. Testing it found that an incremental chain of file backups restores a file
-  changed after the full backup with its old content: added to Remaining. 432 tests (424 here).
+  changed after the full backup with its old content: added to Remaining. 434 tests (424 here,
+  before the two the review of #52 added).
   7 remaining; open questions unchanged.

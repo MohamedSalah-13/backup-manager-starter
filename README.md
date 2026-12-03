@@ -841,7 +841,7 @@ readable.
 
 ## Tests
 
-432 tests, including:
+434 tests, including:
 - A full encryption round trip on 5 MB, wrong password, flipped bytes, header tampering, truncated file
 - A file cut at a chunk boundary with a forged end, an empty backup under a wrong password, and
   artifacts written in format 1 by 0.1.0 still decrypting
@@ -895,11 +895,12 @@ readable.
   MySQL, MariaDB and H2 database that is dropped however the test ends while the live one is left
   alone, a backup deleted by retention during its test staying deleted, a backup taken while a
   test runs, and a missed test caught up from the catalog
-- The standalone tool on backups the library made, with no catalog: verified and restored with
-  the password from the environment or typed at a prompt, a wrong password, a changed byte, a raw
-  key, an incremental chain found through its manifests, a backup without its manifest, a target
-  that already holds data refused, a MySQL database restored onto a server that does not have it,
-  and passwords refused on the command line
+- The standalone tool on backups the library made, with no catalog: verified and restored with the
+  password from the environment or typed at a prompt, a wrong password, a changed byte, a raw key,
+  a ZIP whose last encrypted chunk only a read to the end checks, an extract that writes over
+  nothing but its output, an incremental chain found through its manifests, a backup without its
+  manifest, a target that already holds data refused, a MySQL database restored onto a server that
+  does not have it, and passwords refused on the command line
 
 ```bash
 mvn test

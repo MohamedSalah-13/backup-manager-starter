@@ -2,6 +2,7 @@ package io.github.mohamedsalah13.backupmanager.cli;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.catalog.BackupManifest;
+import io.github.mohamedsalah13.backupmanager.core.compress.ZipCompressor;
 import io.github.mohamedsalah13.backupmanager.core.crypto.AesGcmEncryptor;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
@@ -20,7 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -35,6 +38,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -175,6 +179,32 @@ class BackupCliTest {
         assertThat(run("inspect", backup.toString()).out).contains("a raw 256-bit key");
     }
 
+    @Test
+    void verifyAndExtractAuthenticateTheChunksAZipReaderLeavesUnread() throws Exception {
+        // A ZIP reader stops at the end of its entry and never reads the directory after it.
+        // Sized so that directory reaches into the last chunk, that chunk is authenticated only
+        // when the decrypted stream is read to its end.
+        byte[] zip = zipWhoseDirectoryReachesTheLastChunk(4096);
+        Path backup = temp.resolve("orders-20261203-020000.sql.zip.enc");
+        try (OutputStream file = Files.newOutputStream(backup);
+             OutputStream sealed = AesGcmEncryptor.withPassword(PASSWORD.toCharArray(), 10_000, 4096).encrypt(file)) {
+            sealed.write(zip);
+        }
+        environment.put("BACKUP_PASSWORD", PASSWORD);
+        assertThat(run("verify", backup.toString()).code).isEqualTo(BackupCli.OK);
+
+        byte[] bytes = Files.readAllBytes(backup);
+        bytes[bytes.length - 1] ^= 0x01;   // the last chunk's tag
+        Files.write(backup, bytes);
+
+        Result verify = run("verify", backup.toString());
+        assertThat(verify.code).isEqualTo(BackupCli.FAILED);
+        assertThat(verify.out).doesNotContain("intact");
+        Path output = temp.resolve("orders.sql");
+        assertThat(run("extract", backup.toString(), "-o", output.toString()).code).isEqualTo(BackupCli.FAILED);
+        assertThat(output).doesNotExist();
+    }
+
     // ------------------------------------------------------------------ extract
 
     @Test
@@ -211,7 +241,31 @@ class BackupCliTest {
 
         assertThat(run("extract", backup.toString(), "-o", output.toString()).code).isEqualTo(BackupCli.FAILED);
         assertThat(output).doesNotExist();
-        assertThat(temp.resolve("documents.tar.part")).doesNotExist();
+        try (Stream<Path> files = Files.list(temp)) {
+            assertThat(files).noneMatch(file -> file.getFileName().toString().endsWith(".part"));
+        }
+    }
+
+    @Test
+    void extractWritesOverNothingButItsOutput() throws Exception {
+        Path stored = filesBackup(BackupJob.builder("documents").noCompression());
+        Files.delete(Path.of(BackupManifest.pathFor(stored.toString())));
+        // A download not yet renamed: extracting it to its own name less ".part" must read it,
+        // not write over it.
+        Path backup = Files.move(stored, temp.resolve("documents.tar.part"));
+        byte[] original = Files.readAllBytes(backup);
+        Path output = temp.resolve("documents.tar");
+
+        Result result = run("extract", backup.toString(), "-o", output.toString());
+
+        assertThat(result.code).as(result.err).isEqualTo(BackupCli.OK);
+        assertThat(backup).hasBinaryContent(original);
+        assertThat(output).hasBinaryContent(original);
+
+        Path other = temp.resolve("other.tar");
+        Path beside = Files.writeString(temp.resolve("other.tar.part"), "someone else's file");
+        assertThat(run("extract", backup.toString(), "-o", other.toString()).code).isEqualTo(BackupCli.OK);
+        assertThat(beside).hasContent("someone else's file");
     }
 
     // ------------------------------------------------------------------ restore
@@ -496,6 +550,32 @@ class BackupCliTest {
     private Path artifactNamed(String fileName) throws Exception {
         try (Stream<Path> files = Files.walk(temp.resolve("backups"))) {
             return files.filter(file -> file.getFileName().toString().equals(fileName)).findFirst().orElseThrow();
+        }
+    }
+
+    /**
+     * A ZIP of random bytes whose central directory begins before its last {@code chunkSize}
+     * boundary, so the chunk after that boundary holds only directory bytes.
+     */
+    private static byte[] zipWhoseDirectoryReachesTheLastChunk(int chunkSize) throws IOException {
+        Random random = new Random(18);
+        for (int size = 3 * chunkSize; ; size += 7) {
+            byte[] content = new byte[size];
+            random.nextBytes(content);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (OutputStream zip = new ZipCompressor().compress(out)) {
+                zip.write(content);
+            }
+            byte[] bytes = out.toByteArray();
+            int directory = bytes.length - 4;
+            while (!(bytes[directory] == 'P' && bytes[directory + 1] == 'K'
+                    && bytes[directory + 2] == 1 && bytes[directory + 3] == 2)) {
+                directory--;
+            }
+            int lastChunk = bytes.length / chunkSize * chunkSize;
+            if (lastChunk > directory + 16 && lastChunk < bytes.length) {
+                return bytes;
+            }
         }
     }
 
