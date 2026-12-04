@@ -8,6 +8,7 @@ import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.settings.BackupSettings;
 import io.github.mohamedsalah13.backupmanager.core.settings.InMemorySecretStore;
+import io.github.mohamedsalah13.backupmanager.core.settings.LocalDestinationType;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import javafx.application.Platform;
 import javafx.geometry.NodeOrientation;
@@ -17,6 +18,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.Tab;
@@ -34,16 +36,20 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.text.Bidi;
 import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +63,8 @@ class ArabicPanesTest {
 
     private static final String JOB = "erp";
     private static final BackupMessages ARABIC = BackupMessages.forLocale(Locale.forLanguageTag("ar"));
+    /** U+200E LEFT-TO-RIGHT MARK. */
+    private static final char LRM = 0x200E;
 
     @TempDir
     Path temp;
@@ -225,6 +233,28 @@ class ArabicPanesTest {
     }
 
     @Test
+    void aNetworkShareKeepsItsOrderInTheArabicListAndHint() throws Exception {
+        String share = "\\\\nas\\backups\\customers";
+        BackupSettings settings = BackupSettings.create().withDestinations(List.of(BackupSettings.Destination.create(
+                LocalDestinationType.ID, "nas", Map.of(LocalDestinationType.PATH, share))));
+        BackupSettingsPane pane = onFx(() -> show(new BackupSettingsPane(settings, new InMemorySecretStore(), ARABIC)));
+
+        onFx(() -> {
+            String row = BackupSettingsPaneTest.nodes(pane, ListCell.class)
+                    .map(ListCell::getText).filter(Objects::nonNull).findFirst().orElseThrow();
+            assertThat(row).isEqualTo("nas · مجلد أو مشاركة على الشبكة · " + LRM + share + LRM);
+            assertThat(keepsItsOrder(row, share)).as(row).isTrue();
+
+            String hint = BackupSettingsPaneTest.label(pane, "settings-hint-path").getText();
+            assertThat(hint).endsWith(" مثل " + LRM + "\\\\nas\\backups" + LRM);
+            assertThat(keepsItsOrder(hint, "\\\\nas\\backups")).as(hint).isTrue();
+            return null;
+        });
+        // What the marks are for: without them the leading \\ takes the direction of the Arabic.
+        assertThat(keepsItsOrder("nas · مجلد أو مشاركة على الشبكة · " + share, share)).isFalse();
+    }
+
+    @Test
     void thePanesFollowTheMachinesLanguageUnlessToldOtherwise() throws Exception {
         Locale machine = Locale.getDefault();
         try {
@@ -250,6 +280,20 @@ class ArabicPanesTest {
         BackupRecord record = done.get(20, TimeUnit.SECONDS);
         waitFor(() -> onFx(() -> !service.runningProperty().get()));
         return record;
+    }
+
+    /**
+     * True when every character of {@code value} in a right-to-left {@code text} is at one
+     * left-to-right level, so it is drawn in the order it is written. {@link Bidi} is what
+     * JavaFX's text layout runs to order a line.
+     */
+    private static boolean keepsItsOrder(String text, String value) {
+        int start = text.indexOf(value);
+        assertThat(start).as("%s in %s", value, text).isNotNegative();
+        Bidi bidi = new Bidi(text, Bidi.DIRECTION_RIGHT_TO_LEFT);
+        int level = bidi.getLevelAt(start);
+        return level % 2 == 0
+                && IntStream.range(start, start + value.length()).allMatch(i -> bidi.getLevelAt(i) == level);
     }
 
     private static <T extends Parent> T show(T pane) {

@@ -138,6 +138,16 @@ class BackupMessagesTest {
     }
 
     @Test
+    void aValueWrittenLeftToRightIsMarkedOnlyInARightToLeftLanguage() {
+        String share = "\\\\nas\\backups";
+        char mark = 0x200E;
+
+        assertThat(AR.leftToRight(share)).isEqualTo(mark + share + mark);
+        assertThat(EN.leftToRight(share)).as("English is left as it is").isEqualTo(share);
+        assertThat(AR.leftToRight("")).isEmpty();
+    }
+
+    @Test
     void aMissingTextShowsItsKey() {
         assertThat(AR.text("no.such.key")).isEqualTo("no.such.key");
     }

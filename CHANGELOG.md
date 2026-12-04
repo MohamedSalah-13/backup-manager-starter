@@ -147,6 +147,10 @@ All notable changes to this project are recorded here. The format follows
   produces chained backups does the same with the new `RestoreContext.replacesExisting(key)` and
   `markRestored(key)`. `isReplaceExisting()` is unchanged, true on the first backup of a chain
   only, so a database source never drops what an earlier backup restored.
+- In Arabic, `BackupSettingsPane` showed a network share with its leading backslashes at the
+  wrong end, `\\nas\backups\customers` as `nas\backups\customers\\`, in the list of destinations
+  and in the hint under the folder. A path, bucket or folder now keeps the order it is written in
+  inside right-to-left text. The English text is unchanged.
 
 ## [0.3.0] - 2026-12-03
 
