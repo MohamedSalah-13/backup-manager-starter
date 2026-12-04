@@ -1,16 +1,15 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-04
-- **Commit:** 0476f0f (feat/19-javafx-settings, #19 not committed yet)
+- **Commit:** 49458ac (main)
 - **Summary:** 24 done · 0 in progress · 5 remaining
 
-Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
-are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
-#15 to #18 and #23. Phase 4 is done once #19 is merged: #16, #15, #17, #23 and #18 are merged and
-closed, and #19 is done on its branch, not yet committed. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
-0.4.0-SNAPSHOT, and none of #15, #16, #17, #23 or #18 is in a release yet. Publishing to Maven
-Central is a goal of its own. CI passed on #18's pull request (#52), the last change merged:
-452 tests on Ubuntu, 2 of them skipped, and 445 on Windows, 39 of them skipped, because the
+Phases 1 to 4 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
+are complete: issues #1 to #19 and #23 are all closed, and #24's checkboxes are ticked for every
+one of them. Phase 5 (#20, #21, #22) has not started. 0.3.0 is the latest release; `main` is on
+0.4.0-SNAPSHOT, and none of phase 4 (#15 to #19 and #23) is in a release yet. Publishing to Maven
+Central is a goal of its own. CI passed on #19's pull request (#56), the last change merged:
+513 tests on Ubuntu, 3 of them skipped, and 505 on Windows, 40 of them skipped, because the
 MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
 
 ## Done
@@ -78,9 +77,10 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
   (`FileSecretStore`, owner-only). A new password keeps the old ones, and encryption off keeps
   them too, so earlier backups still restore. A destination type is a `DestinationType` found by
   `ServiceLoader`; the local folder, S3, Google Drive and Dropbox have one. The desktop example
-  has a Settings tab. On the branch, not committed; tested headless, not viewed in a real window,
-  and the S3 connection test runs only on CI — `core/settings/`, `core/storage/StorageCheck.java`,
-  `fx/BackupSettingsPane.java`, #19
+  has a Settings tab. Save forgets a removed destination's secrets only once the settings are
+  written, and refuses a cron expression that is not valid. Tested headless, not viewed in a real
+  window; the S3 connection test runs on CI's Ubuntu job — `core/settings/`,
+  `core/storage/StorageCheck.java`, `fx/BackupSettingsPane.java`, #19 #56
 
 ### Tools
 - [x] A standalone restore tool, `backup-manager-cli`: `inspect`, `verify`, `extract` and
@@ -95,7 +95,7 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 503 tests (a local build of #19's branch on Windows), including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 513 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -174,3 +174,8 @@ Known limitation with no issue:
   turning off the password keeps the earlier ones for restores. 503 tests in a local build on
   Windows, 40 of them skipped there. 5 remaining; a new open question on destinations renamed or
   removed.
+- 2026-12-04 (49458ac): #19 merged (#56) and closed, and its box in #24 ticked, which completes
+  phase 4. The review of #56 found two things in the settings screen, both fixed before the
+  merge: a Save whose handler failed had already forgotten a removed destination's secrets, and
+  a cron expression that was not valid saved the schedule before it. 513 tests on Ubuntu, 505 on
+  Windows. 5 remaining; open questions unchanged.
