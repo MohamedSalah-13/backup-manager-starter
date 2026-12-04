@@ -49,7 +49,7 @@ assuming a failure is flaky.
 ## Module layout and the dependency rule
 
 ```
-backup-manager-core                 ← engine + SPI + local storage. No heavy dependencies.
+backup-manager-core                 ← engine + SPI + local storage + settings. No heavy dependencies.
 backup-manager-db-mysql             ← MySQL/MariaDB source
 backup-manager-db-file              ← SQLite / H2 / Derby sources
 backup-manager-storage-{s3,gdrive,dropbox}
@@ -329,6 +329,29 @@ owner as its only entry: `File.setReadable` does nothing there, and a work folde
 `MySqlBackupSource.optionValue`, double-quoted with `\`, `"` and control characters escaped,
 because an unquoted `#` starts a comment.
 
+**Settings hold no secret, and a password is added, never replaced** (`core.settings`).
+`BackupSettings` is the JSON a settings screen saves. The encryption password and every field a
+`DestinationType` marks `SECRET` go to a `SecretStore`, keyed `<settingsId>/encryption/password`
+and `<settingsId>/destinations/<destinationId>/<field>`, never into the JSON. `changePassword`
+copies the current password to the next free `password.N` before it writes the new one, and
+`createEncryptor` hands them all to `AesGcmEncryptor.withPasswords`, which tries each on the first
+chunk; with encryption off and a password kept it is `decryptOnly`, whose `isEnabled()` is false
+and `canDecrypt()` true. A restore asks `canDecrypt()`, never `isEnabled()`: a job that stopped
+encrypting, or changed its password, must still read what it wrote last month. `FileSecretStore`
+creates a temporary file, restricts it to its owner (`ProcessRunner.restrictToOwner`), and only
+then writes it and moves it over the old one. `BackupSettingsPane` writes secrets only on Save.
+
+**A destination type is found, not named** (`DestinationTypes`): `ServiceLoader` over the context
+class loader, then the library's own, so a module that is missing is a type that is absent, not
+an error. A saved destination of an absent type is kept as it is and named with `moduleOf`, never
+dropped, or the next Save would lose it. A storage module registers its type in
+`META-INF/services/io.github.mohamedsalah13.backupmanager.core.settings.DestinationType`. A backup
+is fetched from the destination of the name its location records (`RestoreEngine.downloadArtifact`),
+so renaming or removing a destination strands the backups stored there: the pane warns before
+Save (`settings.destinations.left`), retention leaves their copies in place, and the CLI still
+restores them. `StorageCheck.run` is the connection test, and never throws: it reports the step
+that failed and deletes its test file whatever happened.
+
 ## Optional modules must stay optional
 
 `BackupJobFactory` must never name a type from an optional module in its own code. Spring
@@ -410,6 +433,12 @@ creates and drops its own `bm_test_*` databases. `MySqlToolFallbackTest` stands 
 `MySqlRoundTripTest` takes a whole database (a trigger, a procedure, a function, views on views,
 Arabic text, every byte value) out through each path and, with the source dropped, back in; a
 schema object the dump writes in an order the server refuses shows up there.
+
+The settings tests register a destination type with a secret through
+`src/test/resources/META-INF/services`, as a storage module does: `VaultDestinationType` in core
+and `TestVaultType` in the JavaFX module. `BackupSettingsPaneTest` drives the pane through its
+node ids (`settings-*`); a `TabPane` or a `ScrollPane` has no children until its skin exists, so
+its `nodes` walks `Tab.getContent()` and `ScrollPane.getContent()` instead.
 
 `examples/` is in the reactor on purpose, so the samples cannot drift from the API. Both
 examples run with no external setup; see `examples/README.md`.

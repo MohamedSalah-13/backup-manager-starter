@@ -4,6 +4,8 @@ import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
 import io.github.mohamedsalah13.backupmanager.core.schedule.BackupScheduler;
 import io.github.mohamedsalah13.backupmanager.core.schedule.CronExpression;
 import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.ReadOnlyStringProperty;
+import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
@@ -49,6 +51,7 @@ public class ScheduleEditorPane extends VBox {
 
     private final BackupMessages messages;
     private final ObjectProperty<Schedule> schedule = new SimpleObjectProperty<>(Schedule.manual());
+    private final ReadOnlyStringWrapper problem = new ReadOnlyStringWrapper("");
 
     private final ToggleGroup modeGroup = new ToggleGroup();
     private final RadioButton manualMode = new RadioButton();
@@ -234,7 +237,7 @@ public class ScheduleEditorPane extends VBox {
     }
 
     private void rebuildSchedule() {
-        cronError.setText("");
+        showProblem("");
         Toggle selected = modeGroup.getSelectedToggle();
 
         Schedule result;
@@ -250,7 +253,7 @@ public class ScheduleEditorPane extends VBox {
                 String expression = cronField.getText();
                 if (!CronExpression.isValid(expression)) {
                     // Keep the previous valid schedule while the user is mid-typing.
-                    cronError.setText(messages.text("schedule.cronInvalid"));
+                    showProblem(messages.text("schedule.cronInvalid"));
                     preview.getItems().clear();
                     return;
                 }
@@ -259,7 +262,7 @@ public class ScheduleEditorPane extends VBox {
                 result = Schedule.manual();
             }
         } catch (RuntimeException e) {
-            cronError.setText(e.getMessage());
+            showProblem(e.getMessage() != null ? e.getMessage() : messages.text("schedule.cronInvalid"));
             preview.getItems().clear();
             return;
         }
@@ -269,6 +272,11 @@ public class ScheduleEditorPane extends VBox {
         }
         schedule.set(result);
         updatePreview(result);
+    }
+
+    private void showProblem(String text) {
+        cronError.setText(text);
+        problem.set(text);
     }
 
     private Duration intervalDuration() {
@@ -293,5 +301,18 @@ public class ScheduleEditorPane extends VBox {
 
     public ObjectProperty<Schedule> scheduleProperty() {
         return schedule;
+    }
+
+    /**
+     * Why the form describes no schedule, such as a cron expression not valid yet, in the pane's
+     * language; empty when it describes one. Meanwhile {@link #getSchedule()} is still the last
+     * schedule it did describe, so a caller that saves should wait for this to be empty.
+     */
+    public ReadOnlyStringProperty problemProperty() {
+        return problem.getReadOnlyProperty();
+    }
+
+    public String getProblem() {
+        return problem.get();
     }
 }

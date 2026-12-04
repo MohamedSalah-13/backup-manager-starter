@@ -74,6 +74,8 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 - Spring Boot starter: auto-configuration, YAML binding, health indicator and Actuator endpoint
 - JavaFX: dashboard, history and schedule-editor panes, plus bindable progress properties, in
   English or in Arabic laid out right to left
+- A settings screen the end user fills in: destinations with a connection test, the password,
+  retention and the schedule, saved without a secret in the file
 
 ## What's New
 
@@ -87,6 +89,9 @@ Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
 > more component to list.
 
 **New**
+- A settings screen for the end user, `BackupSettingsPane`: destinations with a connection test,
+  the password, retention and the schedule, saved as a JSON file that holds no secret. A new
+  password keeps the old one, so the backups already made still restore.
 - A standalone restore tool, `backup-manager-cli`: inspect, verify, extract or restore a backup
   from its file and its password alone, on a machine with neither the application nor its
   catalog.
@@ -334,6 +339,53 @@ BackupMessages.forLocale(Locale.FRENCH, ResourceBundle.getBundle("myapp.backup",
 Progress reaches the status line in the same language: every update the library sends names its
 step (`BackupProgress.message()`, a `ProgressStep` and its arguments) beside the English
 `detail`. An error message from a database or a cloud service is shown as it came.
+
+### A settings screen for the end user
+
+`BackupSettingsPane` lets the person using the application choose where a job's backups go, the
+password, how many are kept and when the job runs, with no code and no YAML. It edits a
+`BackupSettings`, which is saved as JSON, and the job is built from that:
+
+```java
+SecretStore secrets = new FileSecretStore(dataDir.resolve("secrets.json"));
+Path file = dataDir.resolve("backup-settings.json");
+BackupSettings settings = Files.exists(file) ? BackupSettings.read(file) : BackupSettings.create();
+
+BackupSettingsPane pane = new BackupSettingsPane(settings, secrets, messages);
+pane.setOnSave(saved -> {
+    // Built first, so settings that cannot make a job are refused before anything is written.
+    BackupJob job = saved.applyTo(BackupJob.builder("erp").source(source), secrets).build();
+    saved.write(file);
+    manager.registerJob(job);   // in place of the old one; the next run uses it
+});
+```
+
+`applyTo` sets the destinations, the encryption, the retention and the schedule; what the
+application decides, the source above all, stays in code. A job needs a destination, so on a
+first run, before anything has been saved, show the pane before registering the job. The desktop
+example has a Settings tab built this way (`DemoBackupSetup.databaseJob`).
+
+- **Destinations** are the types the classpath offers: a folder or network share from core, and
+  S3, Google Drive and Dropbox when their modules are there. A saved destination whose module has
+  gone is kept as it is and named, not dropped. **Test connection** writes a small file, reads it
+  back and deletes it, off the JavaFX thread, and says which step failed or how much space is
+  free.
+- **No secret is in the settings file.** Passwords, secret keys and tokens go to the
+  `SecretStore`, so the JSON can be copied, versioned or sent to support. `FileSecretStore` keeps
+  them in a file only the current user can read (on Windows, an ACL with the owner as its only
+  entry). An application with a credential store of its own implements `SecretStore`: three
+  methods.
+- **A new password keeps the old one.** New backups use the new password, the ones already made
+  keep the one they were made with, and a restore tries each. Turning encryption off keeps the
+  password too, so the encrypted backups still restore. Losing the secrets file, though, loses
+  every encrypted backup: keep the password somewhere else as well.
+- **A backup is found by the name of its destination.** Renaming or removing one leaves its
+  backups where they are, but the application cannot restore them until a destination of that
+  name is back, and the pane says so before Save. Retention leaves them alone, and
+  `backup-manager-cli` still restores them from their files.
+
+`BackupSettings` and `StorageCheck` are in core, not in the JavaFX module, so a web or Spring
+screen can do the same: `StorageCheck.run(provider)` is the connection test.
 
 ### Desktop applications that are not always running
 
@@ -843,6 +895,13 @@ try (Connection connection = open();
 }
 ```
 
+To offer a destination on the settings screen, implement `DestinationType` beside its
+`StorageProvider`: an id, a name, its fields (text, secret, folder, file or flag) and `create`,
+which makes the provider from what was entered. List it in
+`META-INF/services/io.github.mohamedsalah13.backupmanager.core.settings.DestinationType`, and
+every application with the module on its classpath offers it. A field marked `SECRET` goes to the
+secret store, never to the settings file.
+
 To add a compressor: implement `Compressor` and register it with `Compressors.register(...)` at
 application start. The id stored in the record is what a restore uses, so old backups stay
 readable.
@@ -1040,8 +1099,7 @@ These come from a code review and are tracked as issues.
 The full plan is in [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **Release readiness:** publishing to Maven Central; releases are on JitPack until then.
-2. **End-user product:** a settings screen.
-3. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
+2. **Reach:** Google Drive user sign-in, a PostgreSQL source, an SFTP destination.
 
 ## License
 

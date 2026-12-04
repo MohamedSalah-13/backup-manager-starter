@@ -1,13 +1,13 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-04
-- **Commit:** 0476f0f (main)
-- **Summary:** 23 done · 0 in progress · 6 remaining
+- **Commit:** 0476f0f (feat/19-javafx-settings, #19 not committed yet)
+- **Summary:** 24 done · 0 in progress · 5 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
 are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
-#15 to #18 and #23. Phase 4 is down to one item: #16, #15, #17, #23 and #18 are merged and
-closed, and #19 is open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
+#15 to #18 and #23. Phase 4 is done once #19 is merged: #16, #15, #17, #23 and #18 are merged and
+closed, and #19 is done on its branch, not yet committed. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
 0.4.0-SNAPSHOT, and none of #15, #16, #17, #23 or #18 is in a release yet. Publishing to Maven
 Central is a goal of its own. CI passed on #18's pull request (#52), the last change merged:
 452 tests on Ubuntu, 2 of them skipped, and 445 on Windows, 39 of them skipped, because the
@@ -72,6 +72,16 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
   against Telegram, Slack or a real mail provider — `backup-manager-notify/`,
   `spring/notify/BackupNotificationAutoConfiguration.java`, #17
 
+- [x] A settings screen for the end user, `BackupSettingsPane`: destinations of every type on the
+  classpath with a connection test, the password, retention and the schedule, in English and
+  Arabic. Saved as a `BackupSettings` JSON with no secret in it; secrets in a `SecretStore`
+  (`FileSecretStore`, owner-only). A new password keeps the old ones, and encryption off keeps
+  them too, so earlier backups still restore. A destination type is a `DestinationType` found by
+  `ServiceLoader`; the local folder, S3, Google Drive and Dropbox have one. The desktop example
+  has a Settings tab. On the branch, not committed; tested headless, not viewed in a real window,
+  and the S3 connection test runs only on CI — `core/settings/`, `core/storage/StorageCheck.java`,
+  `fx/BackupSettingsPane.java`, #19
+
 ### Tools
 - [x] A standalone restore tool, `backup-manager-cli`: `inspect`, `verify`, `extract` and
   `restore` from the backup file, its manifest and the password alone, through the library's own
@@ -85,7 +95,7 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 452 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 503 tests (a local build of #19's branch on Windows), including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -104,9 +114,6 @@ Release:
   artifacts, javadoc jars beside the existing sources jars, and the `developers` and `scm`
   sections Central requires (the root `pom.xml` has a licence but neither of these)
 
-Phase 4 of #24, for the end user:
-- [ ] JavaFX settings screen: destination, encryption, connection test — #19
-
 Phase 5 of #24, reach:
 - [ ] Google Drive with the user's own sign-in (OAuth), not only a service account — #20
 - [ ] PostgreSQL source — #21
@@ -124,7 +131,11 @@ Known limitation with no issue:
   against the real service.
 - Do the Arabic panes look right in a real window: the font, joined letters, alignment? Only the
   headless tests have run them; `examples/README.md` gives the command for the desktop example
-  in Arabic.
+  in Arabic. The settings screen is in the same position.
+- A backup is fetched from the destination whose name it recorded, so renaming or removing a
+  destination in the settings strands the backups stored there until the name is back. The
+  settings screen warns; should a removed destination stay on as one that restores but takes no
+  new backups?
 
 ## History
 - 2026-12-03 (c37bc59): First review. Phases 1–3 of #24 complete (#1–#14 closed), 0.2.0
@@ -157,3 +168,9 @@ Known limitation with no issue:
 - 2026-12-04 (0476f0f): #18 merged (#52) and closed, and its box in #24 ticked; phase 4 has only
   #19 left. No other code changes; the merged branches deleted locally. Remaining items and open
   questions unchanged.
+- 2026-12-04 (0476f0f, feat/19-javafx-settings): #19 done on its branch, not committed: the
+  settings model and secret store in core, a `DestinationType` for each destination, the
+  connection test, `BackupSettingsPane`, and a Settings tab in the desktop example; changing or
+  turning off the password keeps the earlier ones for restores. 503 tests in a local build on
+  Windows, 40 of them skipped there. 5 remaining; a new open question on destinations renamed or
+  removed.

@@ -71,6 +71,8 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 - Spring Boot starter: ضبط تلقائي، ربط YAML، مؤشر صحة ونقطة نهاية Actuator
 - JavaFX: شاشات نظرة عامة وسجل ومحرر جدولة، وخصائص تقدم قابلة للربط، بالإنجليزية أو بالعربية
   من اليمين إلى اليسار
+- شاشة إعدادات يملؤها المستخدم النهائي: الوجهات مع اختبار الاتصال، وكلمة المرور، والاحتفاظ،
+  والجدولة، تُحفظ دون أي سر في الملف
 
 ## ما الجديد
 
@@ -83,6 +85,9 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 > أو `BackupManager.JobStatus` بـ record pattern عليه أن يضيف المكوّن الجديد.
 
 **جديد**
+- شاشة إعدادات للمستخدم النهائي، `BackupSettingsPane`: الوجهات مع اختبار الاتصال، وكلمة المرور،
+  والاحتفاظ، والجدولة، تُحفظ في ملف JSON لا يحمل أي سر. وكلمة المرور الجديدة تحتفظ بالقديمة، فتبقى
+  النسخ السابقة قابلة للاستعادة.
 - أداة استعادة مستقلة، `backup-manager-cli`: تفحص النسخة أو تتحقق منها أو تستخرجها أو تستعيدها من
   ملفها وكلمة مرورها فقط، على جهاز ليس عليه التطبيق ولا فهرسه.
 - اختبار الاستعادة بجدول خاص به: تُقرأ أحدث نسخة كاملة، أو تُستعاد إلى قاعدة بيانات مؤقتة تُحذف
@@ -372,6 +377,52 @@ BackupMessages.forLocale(Locale.FRENCH, ResourceBundle.getBundle("myapp.backup",
 ورسائل التقدم تصل إلى سطر الحالة باللغة نفسها: كل تحديث ترسله المكتبة يحمل اسم خطوته
 (`BackupProgress.message()`، أي `ProgressStep` مع معاملاته) بجانب النص الإنجليزي في `detail`. أما
 رسالة الخطأ القادمة من قاعدة البيانات أو من خدمة سحابية فتُعرض كما جاءت.
+
+### شاشة إعدادات للمستخدم النهائي
+
+`BackupSettingsPane` تتيح لمستخدم التطبيق أن يختار أين تذهب نسخ المهمة، وكلمة المرور، وعدد النسخ
+المحفوظة، وموعد التشغيل، بلا كود ولا YAML. هي تعدّل كائن `BackupSettings` يُحفظ بصيغة JSON، وتُبنى
+المهمة منه:
+
+<div dir="ltr">
+
+```java
+SecretStore secrets = new FileSecretStore(dataDir.resolve("secrets.json"));
+Path file = dataDir.resolve("backup-settings.json");
+BackupSettings settings = Files.exists(file) ? BackupSettings.read(file) : BackupSettings.create();
+
+BackupSettingsPane pane = new BackupSettingsPane(settings, secrets, messages);
+pane.setOnSave(saved -> {
+    // Built first, so settings that cannot make a job are refused before anything is written.
+    BackupJob job = saved.applyTo(BackupJob.builder("erp").source(source), secrets).build();
+    saved.write(file);
+    manager.registerJob(job);   // in place of the old one; the next run uses it
+});
+```
+
+</div>
+
+`applyTo` يضبط الوجهات والتشفير والاحتفاظ والجدولة؛ أما ما يقرره التطبيق، والمصدر أولاً، فيبقى في
+الكود. والمهمة تحتاج وجهة، فعند أول تشغيل، قبل أن يُحفظ شيء، اعرض الشاشة قبل تسجيل المهمة. ومثال
+سطح المكتب فيه تبويب Settings مبني بهذه الطريقة (`DemoBackupSetup.databaseJob`).
+
+- **الوجهات** هي الأنواع التي يوفرها الـ classpath: مجلد أو مشاركة شبكة من core، وS3 وGoogle Drive
+  وDropbox حين تكون موديولاتها موجودة. والوجهة المحفوظة التي اختفى موديولها تبقى كما هي ويُذكر اسمها،
+  لا تُحذف. و**اختبار الاتصال** يكتب ملفاً صغيراً ثم يقرؤه ثم يحذفه، خارج خيط JavaFX، ويقول أي خطوة
+  فشلت أو كم المساحة الفارغة.
+- **لا سر في ملف الإعدادات.** كلمات المرور والمفاتيح السرية والـ tokens تذهب إلى `SecretStore`،
+  فيمكن نسخ ملف JSON أو وضعه تحت التحكم بالإصدارات أو إرساله للدعم الفني. و`FileSecretStore` يحفظها
+  في ملف لا يقرؤه إلا المستخدم الحالي (على Windows: ACL مالكُه هو مدخلُه الوحيد). والتطبيق الذي لديه
+  مخزن اعتمادات خاص به ينفّذ `SecretStore`: ثلاث دوال.
+- **كلمة المرور الجديدة تحتفظ بالقديمة.** النسخ الجديدة تُشفَّر بالجديدة، والنسخ السابقة تبقى بالتي
+  صُنعت بها، والاستعادة تجرّب كل واحدة. وإيقاف التشفير يحتفظ بكلمة المرور أيضاً، فتبقى النسخ المشفرة
+  قابلة للاستعادة. لكن ضياع ملف الأسرار يُضيّع كل نسخة مشفرة: احفظ كلمة المرور في مكان آخر أيضاً.
+- **النسخة تُعرف باسم وجهتها.** إعادة تسمية وجهة أو حذفها تترك نسخها في مكانها، لكن التطبيق لا
+  يستطيع استعادتها حتى تعود وجهة بهذا الاسم، والشاشة تنبّه إلى ذلك قبل الحفظ. والاحتفاظ لا يمسّها،
+  و`backup-manager-cli` يستعيدها من ملفاتها.
+
+`BackupSettings` و`StorageCheck` في core لا في موديول JavaFX، فتستطيع شاشة ويب أو Spring أن تفعل
+الشيء نفسه: `StorageCheck.run(provider)` هو اختبار الاتصال.
 
 ### تطبيقات سطح المكتب التي لا تعمل طوال الوقت
 
@@ -909,6 +960,13 @@ try (Connection connection = open();
 
 </div>
 
+ولعرض وجهة في شاشة الإعدادات، نفّذ `DestinationType` بجانب الـ `StorageProvider` الخاص بها:
+معرّف، واسم، وحقولها (نص، أو سر، أو مجلد، أو ملف، أو خيار)، و`create` الذي يصنع الـ provider مما
+أُدخل. واذكرها في
+`META-INF/services/io.github.mohamedsalah13.backupmanager.core.settings.DestinationType`، فيعرضها كل
+تطبيق فيه الموديول على الـ classpath. والحقل المعلَّم `SECRET` يذهب إلى مخزن الأسرار، لا إلى ملف
+الإعدادات أبداً.
+
 لإضافة ضاغط: نفّذ `Compressor` وسجّله بـ `Compressors.register(...)` عند بدء التطبيق —
 المعرّف المخزَّن في السجل هو ما يُستخدم عند الاستعادة، فالنسخ القديمة تبقى قابلة للقراءة.
 
@@ -1110,8 +1168,7 @@ java -jar backup-manager-cli-all.jar restore orders-20261203-020000.sql.gz.enc -
 الخطة الكاملة في [#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24).
 
 1. **جاهزية النشر:** النشر على Maven Central؛ والإصدارات على JitPack حتى ذلك الحين.
-2. **منتج للمستخدم النهائي:** شاشة إعدادات.
-3. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.
+2. **التوسّع:** تسجيل دخول المستخدم إلى Google Drive، مصدر PostgreSQL، وجهة SFTP.
 
 ## الترخيص
 
