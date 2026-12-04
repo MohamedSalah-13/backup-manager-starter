@@ -354,6 +354,7 @@ class BackupCliTest {
                 .encryptWithPassword(PASSWORD), "documents");
         assertThat(manager.backupNow("documents", BackupType.FULL, null).getStatus()).isEqualTo(BackupStatus.SUCCESS);
         Thread.sleep(1100);
+        Files.writeString(data.resolve("a.txt"), "first file, edited");
         Files.writeString(data.resolve("c.txt"), "a third file");
         BackupRecord incremental = manager.backupNow("documents", BackupType.INCREMENTAL, null);
         assertThat(incremental.getStatus()).isEqualTo(BackupStatus.SUCCESS);
@@ -366,8 +367,9 @@ class BackupCliTest {
 
         assertThat(result.code).as(result.err).isEqualTo(BackupCli.OK);
         assertThat(result.out).contains("and the 1 backup(s) it builds on");
-        // The full backup's files, and the one the incremental added.
-        assertThat(target.resolve("data/a.txt")).hasContent("first file");
+        // Every file as it was last backed up: one edited since the full backup, one only the
+        // full backup holds, and one the incremental added.
+        assertThat(target.resolve("data/a.txt")).hasContent("first file, edited");
         assertThat(target.resolve("data/sub/b.txt")).hasContent("second file, in a folder");
         assertThat(target.resolve("data/c.txt")).hasContent("a third file");
         assertThat(run("inspect", backup.toString()).out).contains("INCREMENTAL, builds on backup");

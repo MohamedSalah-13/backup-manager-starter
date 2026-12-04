@@ -1,8 +1,8 @@
 # Project Status
 
-- **Last reviewed:** 2026-12-03
-- **Commit:** 3ec2f2d (feat/18-standalone-restore-tool, with #18 on top)
-- **Summary:** 22 done · 0 in progress · 7 remaining
+- **Last reviewed:** 2026-12-04
+- **Commit:** b8b80c4 (feat/18-standalone-restore-tool, with #18 on top)
+- **Summary:** 23 done · 0 in progress · 6 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
 are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
@@ -10,8 +10,9 @@ are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked f
 branch, and #19 is open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
 0.4.0-SNAPSHOT, and none of #15, #16, #17, #23 or #18 is in a release yet. Publishing to Maven
 Central is a goal of its own. A full local build of this branch on Windows passed: 424 tests,
-39 of them skipped, without the 7 S3 tests and before #51 was merged into it; the MySQL, MariaDB
-and S3 tests need Docker, which CI on Ubuntu has.
+39 of them skipped, without the 7 S3 tests and before #51 and #53 were merged into it; after
+them, core, the MySQL and file sources and the CLI passed again (294 tests, 39 skipped). The
+MySQL, MariaDB and S3 tests need Docker, which CI on Ubuntu has.
 
 ## Done
 
@@ -19,7 +20,8 @@ and S3 tests need Docker, which CI on Ubuntu has.
 - [x] Pipeline: dump, compress, encrypt, digest, stage, upload to every destination, verify,
   catalog, retention — `backup-manager-core/.../engine/BackupEngine.java`
 - [x] Restore, including incremental and differential chains resolved back to their full
-  backup — `RestoreEngine.java`
+  backup, each later backup replacing what an earlier one restored, so every file comes back in
+  its newest version — `RestoreEngine.java`, `RestoreContext.replacesExisting`, #53
 - [x] Restore tests on a schedule of their own: the latest backup read through, or restored into
   a scratch database (MySQL, MariaDB, H2) dropped afterwards; the result kept on the record,
   shown by Actuator (health `DOWN` on a failed test), the JavaFX history and a
@@ -84,7 +86,7 @@ and S3 tests need Docker, which CI on Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 434 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 452 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
   runnable examples; README in English and Arabic — #9 #10 #11 #12
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
@@ -110,13 +112,6 @@ Phase 5 of #24, reach:
 - [ ] Google Drive with the user's own sign-in (OAuth), not only a service account — #20
 - [ ] PostgreSQL source — #21
 - [ ] SFTP / FTP destination — #22
-
-Bug found while testing #18, with no issue yet:
-- [ ] Restoring an incremental or differential chain of file backups brings back a file changed
-  after the full backup with its old content: only the first link may replace existing files
-  (`RestoreEngine.run`, `i == 0 && opts.isReplaceExisting()`), and `FileSystemBackupSource.restore`
-  keeps a file that exists, including one the earlier link just wrote. The library's chain tests
-  check only files added later — `BackupManagerIntegrationTest.restoringAnIncrementalReplaysTheWholeChain`
 
 Known limitation with no issue:
 - [ ] Restores have no timeout; `cancel(job)` stops one only between the backups of a chain —
@@ -154,10 +149,9 @@ Known limitation with no issue:
   branch: scheduled restore tests, read or into a scratch database, with the result on the
   record, in Actuator, the JavaFX history and the notifications; H2 no longer ignores a restore
   target, and an H2 ZIP backup can be tested. 409 tests (402 here). 7 remaining; open questions unchanged.
-- 2026-12-03 (3ec2f2d, feat/18-standalone-restore-tool): #23 merged (#50), and the JavaFX
+- 2026-12-04 (b8b80c4, feat/18-standalone-restore-tool): #23 merged (#50), and the JavaFX
   history fix merged as #51. #18 done on its branch: the module `backup-manager-cli`, a
   standalone tool that inspects, verifies, extracts and restores a backup from its file and
-  password alone. Testing it found that an incremental chain of file backups restores a file
-  changed after the full backup with its old content: added to Remaining. 434 tests (424 here,
-  before the two the review of #52 added).
-  7 remaining; open questions unchanged.
+  password alone. Testing it found that an incremental chain of file backups restored a file
+  changed after the full backup with its old content; fixed and merged as #53. 452 tests.
+  6 remaining; open questions unchanged.
