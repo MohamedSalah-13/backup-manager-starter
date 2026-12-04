@@ -866,6 +866,9 @@ readable.
   pruned as a whole
 - File backups with a file locked by a real Windows lock, a file that shrinks, grows or fails
   part-way, and a skipped file picked up by the next incremental run
+- Restoring an incremental or differential chain of file backups: a file changed after the full
+  backup comes back in its newest version, and a file already at the target is kept unless the
+  restore replaces existing data
 - A JDBC dump of a real MySQL server while another connection keeps committing invoices and
   their lines: the restored database has no invoice without its lines
 - The same against a MariaDB server, through MySQL's JDBC driver and through MariaDB's own

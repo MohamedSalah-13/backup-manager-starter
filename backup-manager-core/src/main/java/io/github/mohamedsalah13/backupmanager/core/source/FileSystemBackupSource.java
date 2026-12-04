@@ -40,7 +40,9 @@ import java.util.Set;
  *
  * <p>Incremental runs include only entries modified since the base backup. A restore
  * therefore has to replay the full backup first and then each increment in order, which
- * the engine handles.
+ * the engine handles. A later backup overwrites a file an earlier one restored, so every file
+ * comes back as it was last backed up; with {@code replaceExisting} off, a file that was at the
+ * target before the restore began is kept.
  */
 public class FileSystemBackupSource implements BackupSource {
 
@@ -454,7 +456,10 @@ public class FileSystemBackupSource implements BackupSource {
                 files++;
                 continue;
             }
-            if (Files.exists(destination) && !ctx.isReplaceExisting()) {
+            // Not ctx.isReplaceExisting(): that is false on every backup of a chain but the
+            // first, and would keep the full backup's copy of a file an increment changed.
+            String key = target.relativize(destination).toString();
+            if (Files.exists(destination) && !ctx.replacesExisting(key)) {
                 log.debug("Keeping existing file {}", destination);
                 tar.transferTo(OutputStream.nullOutputStream());
                 continue;
@@ -471,6 +476,7 @@ public class FileSystemBackupSource implements BackupSource {
                 Files.setLastModifiedTime(destination,
                         FileTime.fromMillis(entry.getLastModifiedDate().getTime()));
             }
+            ctx.markRestored(key);
             files++;
             if (files % 200 == 0) {
                 ctx.report(BackupPhase.PREPARING, ProgressStep.RESTORED_FILES.with(files), bytes, -1);
