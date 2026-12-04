@@ -19,7 +19,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * Authenticated encryption with AES-256-GCM over independently sealed chunks.
@@ -50,6 +53,11 @@ import java.util.Arrays;
  * covered, so a file cut at a chunk boundary with four zero bytes appended decrypted cleanly
  * with part of its content, and an empty file decrypted under any password. The checksum the
  * catalog keeps for every backup still catches both on a normal restore.
+ *
+ * <p>A job whose password changed still restores what it wrote before:
+ * {@link #withPasswords(char[], List)} encrypts with the new password and decrypts with whichever
+ * of the passwords opens the first chunk. {@link #decryptOnly(List)} does the same for a job whose
+ * encryption was turned off.
  */
 public final class AesGcmEncryptor implements Encryptor {
 
@@ -89,7 +97,10 @@ public final class AesGcmEncryptor implements Encryptor {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    /** Encrypts, and is tried first when decrypting. Null for a raw key and for {@link #decryptOnly}. */
     private final char[] password;
+    /** Tried in this order when {@link #password} does not open an artifact. */
+    private final List<char[]> earlier;
     private final byte[] rawKey;
     private final int iterations;
     private final int chunkSize;
@@ -97,8 +108,9 @@ public final class AesGcmEncryptor implements Encryptor {
     /** Derivation is slow by design, so the result is reused across chunks of one stream. */
     private volatile CachedKey cachedKey;
 
-    private AesGcmEncryptor(char[] password, byte[] rawKey, int iterations, int chunkSize) {
+    private AesGcmEncryptor(char[] password, List<char[]> earlier, byte[] rawKey, int iterations, int chunkSize) {
         this.password = password;
+        this.earlier = earlier;
         this.rawKey = rawKey;
         this.iterations = iterations;
         this.chunkSize = chunkSize;
@@ -107,6 +119,43 @@ public final class AesGcmEncryptor implements Encryptor {
     /** Password-based, with default PBKDF2 iterations. */
     public static AesGcmEncryptor withPassword(char[] password) {
         return withPassword(password, DEFAULT_ITERATIONS, DEFAULT_CHUNK_SIZE);
+    }
+
+    /**
+     * Encrypts with {@code password}, and decrypts with it or, when it does not open an
+     * artifact, with each of {@code earlier} in turn. A job whose password was changed keeps its
+     * earlier ones here, so the backups made before the change still restore. List the most
+     * recent first: each one tried costs a key derivation, about half a second.
+     */
+    public static AesGcmEncryptor withPasswords(char[] password, List<char[]> earlier) {
+        AesGcmEncryptor current = withPassword(password);
+        return new AesGcmEncryptor(current.password, copyOf(earlier), null, current.iterations, current.chunkSize);
+    }
+
+    /**
+     * Encrypts nothing, as {@link NoEncryption} does, and decrypts with whichever of
+     * {@code passwords} opens an artifact. For a job whose encryption was turned off: the backups
+     * it encrypted before still need their password to restore.
+     */
+    public static AesGcmEncryptor decryptOnly(List<char[]> passwords) {
+        if (passwords == null || passwords.isEmpty()) {
+            throw new BackupException.Configuration("A decrypt-only encryptor needs at least one password");
+        }
+        return new AesGcmEncryptor(null, copyOf(passwords), null, DEFAULT_ITERATIONS, DEFAULT_CHUNK_SIZE);
+    }
+
+    private static List<char[]> copyOf(List<char[]> passwords) {
+        if (passwords == null) {
+            return List.of();
+        }
+        List<char[]> copies = new ArrayList<>(passwords.size());
+        for (char[] each : passwords) {
+            if (each == null || each.length == 0) {
+                throw new BackupException.Configuration("Encryption password must not be empty");
+            }
+            copies.add(each.clone());
+        }
+        return List.copyOf(copies);
     }
 
     public static AesGcmEncryptor withPassword(String password) {
@@ -125,7 +174,7 @@ public final class AesGcmEncryptor implements Encryptor {
                     "PBKDF2 iterations must be between 10000 and " + MAX_ITERATIONS + " but was " + iterations);
         }
         validateChunkSize(chunkSize);
-        return new AesGcmEncryptor(password.clone(), null, iterations, chunkSize);
+        return new AesGcmEncryptor(password.clone(), List.of(), null, iterations, chunkSize);
     }
 
     /**
@@ -138,7 +187,7 @@ public final class AesGcmEncryptor implements Encryptor {
                     "AES-256 key must be exactly 32 bytes but was "
                             + (key256 == null ? "null" : key256.length + " bytes"));
         }
-        return new AesGcmEncryptor(null, key256.clone(), 0, DEFAULT_CHUNK_SIZE);
+        return new AesGcmEncryptor(null, List.of(), key256.clone(), 0, DEFAULT_CHUNK_SIZE);
     }
 
     /** Fresh random 32-byte key, for callers that will store it themselves. */
@@ -202,18 +251,27 @@ public final class AesGcmEncryptor implements Encryptor {
         return ID;
     }
 
+    /** False only for {@link #decryptOnly}, which writes backups unencrypted. */
     @Override
     public boolean isEnabled() {
+        return password != null || rawKey != null;
+    }
+
+    @Override
+    public boolean canDecrypt() {
         return true;
     }
 
     @Override
     public String extension() {
-        return ".enc";
+        return isEnabled() ? ".enc" : "";
     }
 
     @Override
     public OutputStream encrypt(OutputStream out) throws IOException {
+        if (!isEnabled()) {
+            return out;
+        }
         byte[] salt = new byte[SALT_BYTES];
         byte[] noncePrefix = new byte[NONCE_PREFIX_BYTES];
         if (rawKey == null) {
@@ -277,10 +335,28 @@ public final class AesGcmEncryptor implements Encryptor {
 
         // Re-derive using the iteration count recorded in the artifact, not the current
         // configuration, so raising the default later does not orphan old backups.
-        SecretKey key = resolveKeyForDecrypt(salt, storedIterations);
+        List<Supplier<SecretKey>> keys = candidateKeys(salt, storedIterations);
         byte[] header = rebuildHeader(version, kdfId, storedIterations, salt, noncePrefix, storedChunkSize);
 
-        return new ChunkedGcmInputStream(data, key, noncePrefix, header, storedChunkSize, version);
+        return new ChunkedGcmInputStream(data, keys, noncePrefix, header, storedChunkSize, version);
+    }
+
+    /**
+     * The keys to try on the first chunk, each derived only when the one before it failed, so
+     * the usual case, the current password, costs one derivation.
+     */
+    private List<Supplier<SecretKey>> candidateKeys(byte[] salt, int storedIterations) {
+        if (rawKey != null) {
+            return List.of(() -> new SecretKeySpec(rawKey, "AES"));
+        }
+        List<Supplier<SecretKey>> keys = new ArrayList<>(earlier.size() + 1);
+        if (password != null) {
+            keys.add(() -> deriveKey(password, salt, storedIterations));
+        }
+        for (char[] each : earlier) {
+            keys.add(() -> deriveKey(each, salt, storedIterations));
+        }
+        return keys;
     }
 
     private byte[] buildHeader(byte[] salt, byte[] noncePrefix) throws IOException {
@@ -309,27 +385,20 @@ public final class AesGcmEncryptor implements Encryptor {
         if (rawKey != null) {
             return new SecretKeySpec(rawKey, "AES");
         }
-        return deriveKey(salt, iterations);
+        return deriveKey(password, salt, iterations);
     }
 
-    private SecretKey resolveKeyForDecrypt(byte[] salt, int storedIterations) {
-        if (rawKey != null) {
-            return new SecretKeySpec(rawKey, "AES");
-        }
-        return deriveKey(salt, storedIterations);
-    }
-
-    private SecretKey deriveKey(byte[] salt, int iterationCount) {
+    private SecretKey deriveKey(char[] secret, byte[] salt, int iterationCount) {
         CachedKey cached = cachedKey;
-        if (cached != null && cached.matches(salt, iterationCount)) {
+        if (cached != null && cached.matches(secret, salt, iterationCount)) {
             return cached.key();
         }
         try {
             SecretKeyFactory factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
-            PBEKeySpec spec = new PBEKeySpec(password, salt, iterationCount, KEY_BITS);
+            PBEKeySpec spec = new PBEKeySpec(secret, salt, iterationCount, KEY_BITS);
             try {
                 SecretKey derived = new SecretKeySpec(factory.generateSecret(spec).getEncoded(), "AES");
-                cachedKey = new CachedKey(salt.clone(), iterationCount, derived);
+                cachedKey = new CachedKey(secret, salt.clone(), iterationCount, derived);
                 return derived;
             } finally {
                 spec.clearPassword();
@@ -339,9 +408,10 @@ public final class AesGcmEncryptor implements Encryptor {
         }
     }
 
-    private record CachedKey(byte[] salt, int iterations, SecretKey key) {
-        boolean matches(byte[] otherSalt, int otherIterations) {
-            return iterations == otherIterations && Arrays.equals(salt, otherSalt);
+    /** {@code secret} is compared by identity: it is one of this encryptor's own arrays. */
+    private record CachedKey(char[] secret, byte[] salt, int iterations, SecretKey key) {
+        boolean matches(char[] otherSecret, byte[] otherSalt, int otherIterations) {
+            return secret == otherSecret && iterations == otherIterations && Arrays.equals(salt, otherSalt);
         }
     }
 
@@ -485,11 +555,16 @@ public final class AesGcmEncryptor implements Encryptor {
         }
     }
 
-    /** Reads one sealed chunk at a time and serves its verified plaintext. */
+    /**
+     * Reads one sealed chunk at a time and serves its verified plaintext. The first chunk picks
+     * the key: the first candidate whose tag it passes opens every chunk after it.
+     */
     private static final class ChunkedGcmInputStream extends InputStream {
 
         private final DataInputStream in;
-        private final SecretKey key;
+        private final List<Supplier<SecretKey>> candidates;
+        /** Null until the first chunk has been opened. */
+        private SecretKey key;
         private final byte[] noncePrefix;
         private final byte[] header;
         private final int maxCipherLength;
@@ -501,10 +576,10 @@ public final class AesGcmEncryptor implements Encryptor {
         private int chunkIndex;
         private boolean finished;
 
-        ChunkedGcmInputStream(DataInputStream in, SecretKey key, byte[] noncePrefix,
+        ChunkedGcmInputStream(DataInputStream in, List<Supplier<SecretKey>> candidates, byte[] noncePrefix,
                               byte[] header, int chunkSize, byte version) {
             this.in = in;
-            this.key = key;
+            this.candidates = candidates;
             this.noncePrefix = noncePrefix;
             this.header = header;
             this.maxCipherLength = chunkSize + TAG_BYTES;
@@ -635,11 +710,12 @@ public final class AesGcmEncryptor implements Encryptor {
         }
 
         private void open(byte[] sealed, byte[] aad) {
+            if (key == null) {
+                openFirst(sealed, aad);
+                return;
+            }
             try {
-                cipher.init(Cipher.DECRYPT_MODE, key,
-                        new GCMParameterSpec(TAG_BITS, nonceFor(noncePrefix, chunkIndex)));
-                cipher.updateAAD(aad);
-                plain = cipher.doFinal(sealed);
+                plain = decrypt(key, sealed, aad);
                 position = 0;
                 chunkIndex++;
             } catch (AEADBadTagException e) {
@@ -649,6 +725,37 @@ public final class AesGcmEncryptor implements Encryptor {
             } catch (GeneralSecurityException e) {
                 throw new BackupException.Crypto("Failed to decrypt chunk " + chunkIndex, e);
             }
+        }
+
+        /** Tries each candidate key on the first chunk; a wrong one fails its tag. */
+        private void openFirst(byte[] sealed, byte[] aad) {
+            AEADBadTagException refused = null;
+            for (Supplier<SecretKey> candidate : candidates) {
+                SecretKey tried = candidate.get();
+                try {
+                    plain = decrypt(tried, sealed, aad);
+                } catch (AEADBadTagException e) {
+                    refused = e;
+                    continue;
+                } catch (GeneralSecurityException e) {
+                    throw new BackupException.Crypto("Failed to decrypt chunk " + chunkIndex, e);
+                }
+                key = tried;
+                position = 0;
+                chunkIndex++;
+                return;
+            }
+            String which = candidates.size() > 1
+                    ? "None of the " + candidates.size() + " passwords opens it, or"
+                    : "The password is wrong or";
+            throw new BackupException.Crypto("Decryption failed at chunk " + chunkIndex + ". " + which
+                    + " the artifact has been altered.", refused);
+        }
+
+        private byte[] decrypt(SecretKey with, byte[] sealed, byte[] aad) throws GeneralSecurityException {
+            cipher.init(Cipher.DECRYPT_MODE, with, new GCMParameterSpec(TAG_BITS, nonceFor(noncePrefix, chunkIndex)));
+            cipher.updateAAD(aad);
+            return cipher.doFinal(sealed);
         }
 
         @Override

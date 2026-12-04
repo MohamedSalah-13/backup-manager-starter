@@ -16,6 +16,15 @@ public interface Encryptor {
     /** False for the pass-through implementation, which lets the engine skip the stage. */
     boolean isEnabled();
 
+    /**
+     * Whether {@link #decrypt} can open an encrypted artifact. Usually the same as
+     * {@link #isEnabled()}; an encryptor that writes backups in the clear but still holds the
+     * password of the ones written before answers true here and false there.
+     */
+    default boolean canDecrypt() {
+        return isEnabled();
+    }
+
     OutputStream encrypt(OutputStream out) throws IOException;
 
     /**

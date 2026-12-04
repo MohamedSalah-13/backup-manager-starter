@@ -178,7 +178,7 @@ public class RestoreEngine {
         }
 
         Encryptor encryptor = record.isEncrypted() ? job.getEncryptor() : NoEncryption.INSTANCE;
-        if (record.isEncrypted() && !encryptor.isEnabled()) {
+        if (record.isEncrypted() && !encryptor.canDecrypt()) {
             throw new BackupException.Crypto(
                     "Backup " + record.getFileName() + " is encrypted but the job has no encryption"
                             + " configured. Set the same password that produced it.", null);

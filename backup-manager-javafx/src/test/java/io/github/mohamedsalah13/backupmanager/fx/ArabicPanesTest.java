@@ -6,6 +6,8 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.RestoreTest;
 import io.github.mohamedsalah13.backupmanager.core.model.Schedule;
+import io.github.mohamedsalah13.backupmanager.core.settings.BackupSettings;
+import io.github.mohamedsalah13.backupmanager.core.settings.InMemorySecretStore;
 import io.github.mohamedsalah13.backupmanager.core.storage.LocalStorageProvider;
 import javafx.application.Platform;
 import javafx.geometry.NodeOrientation;
@@ -17,6 +19,8 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.Spinner;
+import javafx.scene.control.Tab;
+import javafx.scene.control.TabPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TitledPane;
@@ -193,6 +197,29 @@ class ArabicPanesTest {
             assertThat(units.getConverter().toString(ChronoUnit.DAYS)).isEqualTo("أيام");
             units.setValue(ChronoUnit.DAYS);
             assertThat(pane.getSchedule().getInterval()).isEqualTo(Duration.ofDays(60));
+            return null;
+        });
+    }
+
+    @Test
+    void theSettingsAreInArabicWithPathsAndPasswordsLeftToRight() throws Exception {
+        BackupSettings settings = BackupSettings.create()
+                .withDestinations(List.of(BackupSettings.Destination.local("disk", temp.resolve("backups"))));
+        BackupSettingsPane pane = onFx(() -> show(new BackupSettingsPane(settings, new InMemorySecretStore(), ARABIC)));
+
+        onFx(() -> {
+            assertThat(pane.getEffectiveNodeOrientation()).isEqualTo(NodeOrientation.RIGHT_TO_LEFT);
+            TabPane tabs = nodes(pane, TabPane.class).findFirst().orElseThrow();
+            assertThat(tabs.getTabs()).extracting(Tab::getText)
+                    .containsExactly("الوجهات", "التشفير", "الاحتفاظ بالنسخ", "الجدولة");
+            assertThat(BackupSettingsPaneTest.button(pane, "settings-save").getText()).isEqualTo("حفظ");
+            assertThat(BackupSettingsPaneTest.field(pane, "settings-field-path").getEffectiveNodeOrientation())
+                    .isEqualTo(NodeOrientation.LEFT_TO_RIGHT);
+            assertThat(BackupSettingsPaneTest.field(pane, "settings-password").getEffectiveNodeOrientation())
+                    .isEqualTo(NodeOrientation.LEFT_TO_RIGHT);
+
+            BackupSettingsPaneTest.button(pane, "settings-remove").fire();
+            assertThat(pane.getProblems()).containsExactly("أضف وجهة واحدة على الأقل.");
             return null;
         });
     }

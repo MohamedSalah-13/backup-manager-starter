@@ -133,6 +133,15 @@ public final class BackupMessages {
         return pattern == null ? key : format(pattern, args);
     }
 
+    /**
+     * The text for {@code key}, or {@code fallback} as it is when no bundle has the key: the
+     * English a destination type from outside the library brings with it.
+     */
+    String textOr(String key, String fallback, Object... args) {
+        String pattern = pattern(key);
+        return pattern == null ? fallback : format(pattern, args);
+    }
+
     public String phase(BackupPhase phase) {
         return text("phase." + phase.name());
     }

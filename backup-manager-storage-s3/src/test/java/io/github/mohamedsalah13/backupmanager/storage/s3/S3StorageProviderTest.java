@@ -2,6 +2,7 @@ package io.github.mohamedsalah13.backupmanager.storage.s3;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.api.ProgressCallback;
+import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider;
 import io.github.mohamedsalah13.backupmanager.core.api.StorageProvider.RemoteEntry;
 import io.github.mohamedsalah13.backupmanager.core.catalog.CatalogRebuilder;
 import io.github.mohamedsalah13.backupmanager.core.engine.RestoreEngine;
@@ -10,7 +11,10 @@ import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupType;
+import io.github.mohamedsalah13.backupmanager.core.settings.BackupSettings;
+import io.github.mohamedsalah13.backupmanager.core.settings.InMemorySecretStore;
 import io.github.mohamedsalah13.backupmanager.core.source.FileSystemBackupSource;
+import io.github.mohamedsalah13.backupmanager.core.storage.StorageCheck;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
@@ -40,6 +44,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
@@ -274,7 +279,24 @@ class S3StorageProviderTest {
         return Files.write(temp.resolve(name), bytes);
     }
 
-    @SuppressWarnings("unused")
+    @Test
+    void settingsMakeADestinationThatPassesTheConnectionTestAndLeavesNothing() throws Exception {
+        BackupSettings settings = BackupSettings.create().withDestinations(List.of(
+                BackupSettings.Destination.create(S3DestinationType.ID, "offsite", Map.of(
+                        "bucket", bucket, "region", "us-east-1", "endpoint", endpoint,
+                        "keyPrefix", "nightly", "accessKey", user))));
+        InMemorySecretStore secrets = new InMemorySecretStore();
+        secrets.put(settings.secretKey(settings.getDestinations().get(0), "secretKey"), password.toCharArray());
+
+        StorageProvider offsite = settings.createDestinations(secrets).get(0);
+        closeLater.add(offsite);
+        StorageCheck.Result result = StorageCheck.run(offsite);
+
+        assertThat(result.ok()).as("%s", result).isTrue();
+        assertThat(keys()).isEmpty();
+        assertThat(settings.toJson()).doesNotContain(password);
+    }
+
     private List<String> keys() {
         return admin.listObjectsV2(ListObjectsV2Request.builder().bucket(bucket).build())
                 .contents().stream().map(S3Object::key).toList();

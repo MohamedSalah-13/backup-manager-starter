@@ -3,6 +3,9 @@ package io.github.mohamedsalah13.backupmanager.examples.desktop;
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupRecord;
 import io.github.mohamedsalah13.backupmanager.core.model.BackupStatus;
+import io.github.mohamedsalah13.backupmanager.core.settings.BackupSettings;
+import io.github.mohamedsalah13.backupmanager.core.settings.FileSecretStore;
+import io.github.mohamedsalah13.backupmanager.core.settings.SecretStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -138,5 +142,49 @@ class DemoBackupSetupTest {
         assertThat(records).extracting(BackupRecord::getJobName).containsExactly("customers-db");
         assertThat(records).extracting(BackupRecord::getStatus).containsExactly(BackupStatus.SUCCESS);
         assertThat(manager.history("documents")).isEmpty();
+    }
+
+    @Test
+    void theSettingsTabStartsFromTheDemosJobAndKeepsThePasswordOutOfTheSettingsFile() throws Exception {
+        Path file = root.resolve("settings.json");
+        SecretStore secrets = new FileSecretStore(root.resolve("secrets.json"));
+
+        BackupSettings first = DemoBackupSetup.loadSettings(root, file, secrets);
+
+        assertThat(first.getDestinations()).extracting(BackupSettings.Destination::name)
+                .containsExactly("local", "copy");
+        assertThat(first.isEncrypted()).isTrue();
+        assertThat(Files.readString(file)).doesNotContain(DemoBackupSetup.DEMO_PASSWORD);
+        assertThat(first.hasPassword(secrets)).isTrue();
+        assertThat(DemoBackupSetup.loadSettings(root, file, secrets).toJson())
+                .as("read back, not made again").isEqualTo(first.toJson());
+    }
+
+    @Test
+    void savedSettingsReplaceTheDatabaseJobAndItsEncryptedBackupsStillRestore() throws Exception {
+        SecretStore secrets = new FileSecretStore(root.resolve("secrets.json"));
+        BackupSettings settings = DemoBackupSetup.loadSettings(root, root.resolve("settings.json"), secrets);
+        manager.registerJob(DemoBackupSetup.databaseJob(database.getFile(), settings, secrets));
+        BackupRecord encrypted = manager.backupNow(DemoBackupSetup.DATABASE_JOB);
+        assertThat(encrypted.isEncrypted()).isTrue();
+
+        // What Save on the Settings tab does: no encryption, and a third destination. The two
+        // stay, because a backup is fetched from the destination of the name it went to.
+        List<BackupSettings.Destination> three = new ArrayList<>(settings.getDestinations());
+        three.add(BackupSettings.Destination.local("usb", root.resolve("usb")));
+        BackupSettings saved = settings.withEncrypted(false).withDestinations(three);
+        manager.registerJob(DemoBackupSetup.databaseJob(database.getFile(), saved, secrets));
+        Thread.sleep(1100);
+        BackupRecord plain = manager.backupNow(DemoBackupSetup.DATABASE_JOB);
+
+        assertThat(plain.getStatus()).isEqualTo(BackupStatus.SUCCESS);
+        assertThat(plain.isEncrypted()).isFalse();
+        assertThat(plain.availableLocations()).extracting(l -> l.getProviderName())
+                .containsExactlyInAnyOrder("local", "copy", "usb");
+
+        database.addCustomer("added after both backups");
+        manager.restore(encrypted.getId());
+        assertThat(database.countRows()).as("the password was kept for the backups made with it")
+                .isEqualTo(500);
     }
 }

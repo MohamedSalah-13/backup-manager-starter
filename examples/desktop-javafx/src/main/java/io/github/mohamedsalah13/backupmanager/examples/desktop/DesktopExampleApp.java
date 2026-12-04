@@ -1,11 +1,15 @@
 package io.github.mohamedsalah13.backupmanager.examples.desktop;
 
 import io.github.mohamedsalah13.backupmanager.core.BackupManager;
+import io.github.mohamedsalah13.backupmanager.core.model.BackupJob;
+import io.github.mohamedsalah13.backupmanager.core.settings.BackupSettings;
+import io.github.mohamedsalah13.backupmanager.core.settings.FileSecretStore;
+import io.github.mohamedsalah13.backupmanager.core.settings.SecretStore;
 import io.github.mohamedsalah13.backupmanager.fx.BackupDashboardPane;
 import io.github.mohamedsalah13.backupmanager.fx.BackupHistoryPane;
 import io.github.mohamedsalah13.backupmanager.fx.BackupMessages;
+import io.github.mohamedsalah13.backupmanager.fx.BackupSettingsPane;
 import io.github.mohamedsalah13.backupmanager.fx.FxBackupService;
-import io.github.mohamedsalah13.backupmanager.fx.ScheduleEditorPane;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
@@ -29,7 +33,7 @@ import java.util.Locale;
 /**
  * Desktop application showing the library end to end: a SQLite database and a documents
  * folder, backed up to two locations, encrypted, on a schedule, with the ready-made panes
- * for history and scheduling.
+ * for history and settings.
  *
  * <p>Run it from this module's own directory, after {@code mvn install} at the repository
  * root. Running it from there with {@code -pl} fails: the {@code javafx} plugin prefix is
@@ -39,7 +43,9 @@ import java.util.Locale;
  * </pre>
  *
  * <p>Everything it writes lives under {@code ./demo-data}, so deleting that folder resets
- * the example completely.
+ * the example completely. The Settings tab saves the database job's settings in
+ * {@code settings.json} there, and its passwords in {@code secrets.json}, a file only the
+ * user who runs it can read.
  *
  * <p>The panes are in the machine's language. To see them in Arabic, laid out right to left,
  * on any machine: {@code mvn javafx:run -Djavafx.args="--lang=ar"}. The example's own
@@ -50,11 +56,14 @@ public class DesktopExampleApp extends Application {
     private static final Logger log = LoggerFactory.getLogger(DesktopExampleApp.class);
 
     private static final Path ROOT = Path.of("./demo-data");
+    private static final Path SETTINGS = ROOT.resolve("settings.json");
 
     private BackupManager manager;
     private BackupMessages messages;
     private FxBackupService service;
     private DemoDatabase database;
+    private SecretStore secrets;
+    private BackupSettings settings;
     private Label rowCountLabel;
     private boolean closing;
 
@@ -70,11 +79,11 @@ public class DesktopExampleApp extends Application {
             Files.writeString(documents.resolve("scratch.tmp"), "Excluded by **/*.tmp.\n");
         }
 
-        manager = DemoBackupSetup.createManager(
-                ROOT, database.getFile(), documents,
-                // A real application would read this from the user's settings or the OS
-                // credential store, never from a literal.
-                "demo-passphrase-change-me");
+        // The settings file names the destinations and says whether to encrypt; the
+        // passwords and keys are in the secret store, never in the settings.
+        secrets = new FileSecretStore(ROOT.resolve("secrets.json"));
+        settings = DemoBackupSetup.loadSettings(ROOT, SETTINGS, secrets);
+        manager = DemoBackupSetup.createManager(ROOT, database.getFile(), documents, settings, secrets);
 
         manager.start();
         String language = getParameters().getNamed().get("lang");
@@ -89,8 +98,7 @@ public class DesktopExampleApp extends Application {
         TabPane tabs = new TabPane(
                 new Tab("Overview", new BackupDashboardPane(manager, messages)),
                 new Tab("History", new BackupHistoryPane(service)),
-                new Tab("Schedule", new ScheduleEditorPane(
-                        manager.getJob("customers-db").orElseThrow().getSchedule(), messages)));
+                new Tab("Settings", buildSettingsPane()));
         tabs.getTabs().forEach(tab -> tab.setClosable(false));
 
         BorderPane layout = new BorderPane();
@@ -119,6 +127,22 @@ public class DesktopExampleApp extends Application {
         stage.show();
 
         log.info("Backups are written under {}", ROOT.toAbsolutePath());
+    }
+
+    /**
+     * The database job's destinations, password, retention and schedule. Save builds the job
+     * from what was saved before writing anything, so settings that cannot make a job are
+     * refused, then writes them and puts the new job in place of the old one.
+     */
+    private BackupSettingsPane buildSettingsPane() {
+        BackupSettingsPane pane = new BackupSettingsPane(settings, secrets, messages);
+        pane.setOnSave(saved -> {
+            BackupJob job = DemoBackupSetup.databaseJob(database.getFile(), saved, secrets);
+            saved.write(SETTINGS);
+            manager.registerJob(job);
+            settings = saved;
+        });
+        return pane;
     }
 
     /**

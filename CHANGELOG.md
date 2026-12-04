@@ -83,6 +83,25 @@ All notable changes to this project are recorded here. The format follows
 - `AesGcmEncryptor.readHeader(in)` reads how an artifact was encrypted (format, a password and
   its iteration count or a raw key, chunk size) without a key, and is empty for a file this
   library did not encrypt.
+- **A settings screen for the end user.** `BackupSettingsPane`, in the JavaFX module, edits a
+  job's destinations, its encryption password, its retention and its schedule, in English or in
+  Arabic. It offers every destination type on the classpath, tests a destination by writing,
+  reading back and deleting a small file, keeps a destination whose module is missing instead of
+  dropping it, and warns before a destination that backups were stored at is renamed or removed.
+  What it edits is a `BackupSettings` (in core, package `core.settings`), saved as JSON and turned
+  into the job with `applyTo(BackupJob.Builder, SecretStore)`. The JSON holds no secret:
+  passwords, secret keys and tokens go to a `SecretStore`, and `FileSecretStore` keeps them in a
+  file only the current user can read. Changing the password keeps the old one, and turning
+  encryption off keeps it too, so the backups already made still restore
+  ([#19](https://github.com/MohamedSalah-13/backup-manager-starter/issues/19)).
+- `DestinationType`, found with `ServiceLoader`, describes a destination's fields to a settings
+  screen and makes the provider from what was entered. Core registers the local folder, and the
+  S3, Google Drive and Dropbox modules register theirs. `StorageCheck.run(provider)` is the
+  connection test, outside JavaFX.
+- `AesGcmEncryptor.withPasswords(password, earlier)` encrypts with a password and decrypts with it
+  or any earlier one; `decryptOnly(passwords)` encrypts nothing and still reads what those
+  passwords encrypted. `Encryptor.canDecrypt()`, true by default when `isEnabled()` is, is what a
+  restore now asks.
 
 ### Changed
 
