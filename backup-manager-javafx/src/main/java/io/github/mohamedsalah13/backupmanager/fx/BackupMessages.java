@@ -56,6 +56,9 @@ public final class BackupMessages {
 
     private static final String[] SIZE_UNITS = {"KB", "MB", "GB", "TB", "PB"};
 
+    /** U+200E LEFT-TO-RIGHT MARK: a strong left-to-right character that is not drawn. */
+    private static final char LEFT_TO_RIGHT_MARK = 0x200E;
+
     private final Locale locale;
     private final ResourceBundle library;
     private final ResourceBundle overrides;
@@ -140,6 +143,27 @@ public final class BackupMessages {
     String textOr(String key, String fallback, Object... args) {
         String pattern = pattern(key);
         return pattern == null ? fallback : format(pattern, args);
+    }
+
+    /**
+     * {@code value} as it is written, left to right, for a text of this language to hold: a path,
+     * a bucket, an address. Inside a right-to-left text the bidirectional algorithm gives a
+     * neutral character at either end of a value the direction of the text around it, so the
+     * {@code \\} that starts a network path is drawn after it, and {@code \\nas\backups} reads
+     * {@code nas\backups\\}. A left-to-right mark on each side holds those characters to the
+     * value. In a left-to-right language the value is returned as it is.
+     *
+     * <p>A mark rather than an isolate (U+2066 to U+2069) or an embedding (U+202A to U+202C):
+     * JavaFX 21 puts all of them in the right order, but in common fonts, such as Tahoma, Arial
+     * and Times New Roman, it draws the isolates and the embeddings as boxes or bars, and the mark
+     * in none of them. A mark does not reorder a value that holds right-to-left text itself, such
+     * as a folder with an Arabic name; the text field holding the path shows it as it is.
+     */
+    String leftToRight(String value) {
+        if (value == null || value.isEmpty() || !isRightToLeft()) {
+            return value;
+        }
+        return LEFT_TO_RIGHT_MARK + value + LEFT_TO_RIGHT_MARK;
     }
 
     public String phase(BackupPhase phase) {

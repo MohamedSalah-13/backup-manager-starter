@@ -314,7 +314,12 @@ digits format it. The `report` methods that take text stay, for sources outside 
 the same arguments in `messages_ar.properties`, both `MessageFormat` patterns (a single quote is
 written twice). A pane takes its direction from its `BackupMessages` (`orient`), and whatever is
 written left to right in any language (the cron field, hours then minutes) sets `LEFT_TO_RIGHT`
-itself: in a right-to-left field `0 30 2` shows as `2 30 0`. JavaFX words its own OK and Cancel
+itself: in a right-to-left field `0 30 2` shows as `2 30 0`. A value written left to right
+inside a text (a path in a destination's row) goes through `BackupMessages.leftToRight`, and one
+in an Arabic pattern is written between two `U+200E` escapes: otherwise the `\\` that starts a
+network share is drawn at its end. Use that mark (LRM), not the isolates (U+2066 to U+2069) or the
+embeddings (U+202A to U+202C): JavaFX 21 orders them all right, but draws those as boxes in fonts
+such as Tahoma and Times New Roman. JavaFX words its own OK and Cancel
 only in the languages it ships, which Arabic is not, so a dialog gets the library's `ButtonType`s.
 `getBundle` falls back to the machine's language before the base bundle, so `libraryBundle`
 re-reads the base one when that happens: English asked for on an Arabic machine is English. A

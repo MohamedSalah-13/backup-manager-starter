@@ -152,6 +152,10 @@ All notable changes to this project are recorded here. The format follows
   pixels wide. They now get the width they ask for. A schedule made with `Schedule.dailyAt` or
   `weeklyOn` also reopened as a cron expression, `0 30 2 * * *`; it now reopens as daily or
   weekly, with its time and day.
+- In Arabic, `BackupSettingsPane` showed a network share with its leading backslashes at the
+  wrong end, `\\nas\backups\customers` as `nas\backups\customers\\`, in the list of destinations
+  and in the hint under the folder. A path, bucket or folder now keeps the order it is written in
+  inside right-to-left text. The English text is unchanged.
 
 ## [0.3.0] - 2026-12-03
 

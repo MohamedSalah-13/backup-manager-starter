@@ -749,6 +749,7 @@ public class BackupSettingsPane extends VBox {
                 String hint = messages.textOr("settings.hint." + type.id() + "." + field.key(), field.hint());
                 if (hint != null && !hint.isBlank()) {
                     Label hintLabel = wrapping(hint);
+                    hintLabel.setId("settings-hint-" + field.key());
                     hintLabel.setStyle(HINT_STYLE);
                     form.add(hintLabel, 1, row++);
                 }
@@ -896,9 +897,10 @@ public class BackupSettingsPane extends VBox {
             } catch (RuntimeException e) {
                 where = "";
             }
+            // A path or a bucket keeps its order inside a right-to-left row.
             return where.isBlank()
                     ? messages.text("settings.row.short", name.getText().trim(), what)
-                    : messages.text("settings.row", name.getText().trim(), what, where);
+                    : messages.text("settings.row", name.getText().trim(), what, messages.leftToRight(where));
         }
     }
 }
