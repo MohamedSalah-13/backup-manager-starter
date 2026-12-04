@@ -100,6 +100,17 @@ All notable changes to this project are recorded here. The format follows
   as one job finished a run, until Refresh. `FxBackupService.refreshHistory(jobName)` reloaded
   the whole history with that job's backups alone; it now replaces only that job's, and
   `refreshHistory()` still reloads all of them.
+- **Restoring an incremental or differential file backup brought back the full backup's version
+  of every file changed since.** Each backup after the first in the chain was restored as one
+  that may not replace existing files, so it skipped every file the full backup had just written;
+  only files added after the full backup came back as last backed up, and the restore reported
+  success. A later backup of a chain now replaces what an earlier one restored, so every file
+  comes back in its newest version. With `RestoreOptions.setReplaceExisting(false)` a file that
+  was at the target before the restore is still kept; with it on, the default, a file at the
+  target that only a later backup holds is now replaced as well. A source of your own that
+  produces chained backups does the same with the new `RestoreContext.replacesExisting(key)` and
+  `markRestored(key)`. `isReplaceExisting()` is unchanged, true on the first backup of a chain
+  only, so a database source never drops what an earlier backup restored.
 
 ## [0.3.0] - 2026-12-03
 

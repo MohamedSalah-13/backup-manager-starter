@@ -127,6 +127,17 @@ exists.
 A job whose compression setting changed must still read what it wrote last month. New
 codecs must be registered in `Compressors` or old artifacts become unreadable.
 
+**A later backup of a chain replaces what an earlier one restored.** `RestoreEngine.run` makes
+the first backup's `RestoreContext` and every later one with `nextLink`, which shares what the
+restore wrote (`markRestored`) and leaves `isReplaceExisting()` false. That flag means drop and
+recreate (H2's `DROP ALL OBJECTS`), and on a later backup it would drop the earlier ones. A source
+that writes item by item decides with `replacesExisting(key)`, never `isReplaceExisting()`: true
+when an earlier backup of the restore wrote the item or the restore replaces existing data, so
+with `replaceExisting` off only what was at the target before the restore is kept. The file
+source asked `isReplaceExisting()`, and every file changed after the full backup came back with
+the full backup's content. `markRestored` keeps nothing on the last backup of the chain or when
+everything is replaced anyway, so a long restore holds the set only when it has to.
+
 **Retention combines as a union of what to keep**, so enabling another rule can only preserve
 more, never fewer. Failed runs do not consume the keep quota — otherwise a week of failures
 with `keepLast=7` evicts every good backup. `minimumKept` is a floor applied last.
