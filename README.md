@@ -7,10 +7,7 @@ A pluggable backup and restore library for Java, JavaFX and Spring Boot applicat
 ![JavaFX](https://img.shields.io/badge/JavaFX-21-2E7DAF?logo=java&logoColor=white)
 ![Maven](https://img.shields.io/badge/Maven-3.9+-C71A36?logo=apachemaven&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL_·_MariaDB-backup-4479A1?logo=mysql&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
-![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
 [![CI](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml)
-![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 [![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
 [![JitPack](https://jitpack.io/v/MohamedSalah-13/backup-manager-starter.svg)](https://jitpack.io/#MohamedSalah-13/backup-manager-starter)
 
@@ -82,6 +79,35 @@ Spring; with Spring Boot it is configured entirely from `application.yml`.
 
 Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
 
+### Coming in 0.4.0 (on `main`, not released yet)
+
+> **Upgrading:** the JavaFX panes now follow the machine's language, so on an Arabic system they
+> are in Arabic; pass `BackupMessages.forLocale(Locale.ENGLISH)` to keep them in English. Code
+> that takes `BackupProgress` or `BackupManager.JobStatus` apart with a record pattern has one
+> more component to list.
+
+**New**
+- A standalone restore tool, `backup-manager-cli`: inspect, verify, extract or restore a backup
+  from its file and its password alone, on a machine with neither the application nor its
+  catalog.
+- Restore tests on a schedule of their own: the latest backup is read through, or restored into
+  a throwaway database that is dropped afterwards, and the result shows in Actuator, the JavaFX
+  history and the notifications.
+- Notifications, in the new `backup-manager-notify` module: a webhook (Slack, Discord, Google
+  Chat), a Telegram bot or SMTP mail, when a backup fails, is stored only in part, works again,
+  or has not succeeded for too long.
+- The JavaFX panes in Arabic, laid out right to left, with dates, sizes and digits for the
+  locale.
+- For desktop applications: a run missed while the application was closed is made up when it
+  starts, and a last backup can be taken as it closes.
+
+**Fixed**
+- Restoring an incremental or differential file backup brings back the newest version of every
+  file, not the full backup's.
+- H2: a restore into another target no longer restores over the live database.
+- JavaFX: "All jobs" in the history no longer loses the other jobs' backups when one job runs.
+- `Schedule.every(interval, initialDelay)` now waits the initial delay before the first run.
+
 ### 0.3.0
 
 > **Upgrading:** 0.3.0 reads backups written by 0.2.0. A MySQL or MariaDB backup taken over JDBC
@@ -103,24 +129,6 @@ Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
 - Dropbox: a backup someone removed by hand no longer blocks retention.
 - JavaFX: a failed backup reaches `onFailure`, not `onSuccess`; cancelling the returned task
   stops the backup; `running` stays true until the last operation ends.
-
-### 0.2.0
-
-> **Upgrading:** backups encrypted by 0.2.0 use encryption format 2, which 0.1.0 cannot read.
-> Update every machine that restores before relying on new backups. 0.2.0 reads backups written
-> by 0.1.0.
-
-**Changed**
-- Encryption format 2: every chunk carries an authenticated "last chunk" flag, so a file cut at a
-  chunk boundary is rejected even with a forged end, and an empty backup still detects a wrong
-  password.
-- New password-encrypted backups use 600,000 PBKDF2 iterations, OWASP's figure for SHA-256.
-
-**Fixed**
-- On Windows, the file that hands the database password to `mysqldump` could be read by other
-  local users while the tool ran. Only its owner can now.
-- A database password containing `#` was cut short in that file and the login failed.
-- A corrupt iteration count in an encrypted file could hold a restore for hours.
 
 ## Tech Stack
 
