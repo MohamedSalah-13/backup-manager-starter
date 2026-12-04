@@ -13,6 +13,8 @@ A pluggable backup and restore library for Java, JavaFX and Spring Boot applicat
 
 **English** | [العربية](README.ar.md)
 
+<img src="docs/screenshots/en/02-history.png" alt="The backup history pane: each backup with its status, size, destinations and restore test" width="800">
+
 ## About
 
 Backup Manager puts everything an application needs for backups in one dependency: sources,
@@ -111,6 +113,8 @@ Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
   file, not the full backup's.
 - H2: a restore into another target no longer restores over the live database.
 - JavaFX: "All jobs" in the history no longer loses the other jobs' backups when one job runs.
+- JavaFX: the schedule editor's time, day and cron fields are no longer squashed in a window, and
+  a daily or weekly schedule reopens as daily or weekly, not as a cron expression.
 - `Schedule.every(interval, initialDelay)` now waits the initial delay before the first run.
 
 ### 0.3.0
@@ -134,6 +138,19 @@ Older releases, and the full list, are in [CHANGELOG.md](CHANGELOG.md).
 - Dropbox: a backup someone removed by hand no longer blocks retention.
 - JavaFX: a failed backup reaches `onFailure`, not `onSuccess`; cancelling the returned task
   stops the backup; `running` stays true until the last operation ends.
+
+## Screenshots
+
+The library's own JavaFX panes, over the jobs of the [desktop example](examples/desktop-javafx).
+[`ReadmeScreenshots`](examples/desktop-javafx/src/test/java/io/github/mohamedsalah13/backupmanager/examples/desktop/ReadmeScreenshots.java)
+draws them in English and in Arabic; run it again when a pane changes (the command is in its
+comment).
+
+| Overview: each job's last and next run | Settings: where the copies go |
+|:---:|:---:|
+| <img src="docs/screenshots/en/01-overview.png" alt="The overview pane: each job's last run, result, next run and number of backups" width="400"> | <img src="docs/screenshots/en/03-settings.png" alt="The settings screen's destinations tab: a local folder and a network share" width="400"> |
+| **Settings: when it runs, with the next runs** | **The history in Arabic, right to left** |
+| <img src="docs/screenshots/en/04-schedule.png" alt="The settings screen's schedule tab: daily at 2:30, with the next five runs" width="400"> | <img src="docs/screenshots/ar/02-history.png" alt="The backup history pane in Arabic, laid out right to left" width="400"> |
 
 ## Tech Stack
 

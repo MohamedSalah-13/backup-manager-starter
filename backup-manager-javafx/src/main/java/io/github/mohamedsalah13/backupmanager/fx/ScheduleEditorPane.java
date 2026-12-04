@@ -30,6 +30,8 @@ import java.time.format.TextStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Editor for a backup schedule, with a live preview of the next five fire times.
@@ -48,6 +50,11 @@ import java.util.function.Function;
  * they are written.
  */
 public class ScheduleEditorPane extends VBox {
+
+    /** What {@link Schedule#dailyAt} makes: seconds, minute, hour. */
+    private static final Pattern DAILY = Pattern.compile("0 (\\d{1,2}) (\\d{1,2}) \\* \\* \\*");
+    /** What {@link Schedule#weeklyOn} makes, the day from 0 (Sunday) to 6. */
+    private static final Pattern WEEKLY = Pattern.compile("0 (\\d{1,2}) (\\d{1,2}) \\? \\* ([0-6])");
 
     private final BackupMessages messages;
     private final ObjectProperty<Schedule> schedule = new SimpleObjectProperty<>(Schedule.manual());
@@ -129,24 +136,27 @@ public class ScheduleEditorPane extends VBox {
         HBox timeOfDay = new HBox(6, hourSpinner, new Label(":"), minuteSpinner);
         timeOfDay.setNodeOrientation(NodeOrientation.LEFT_TO_RIGHT);
 
+        // Two columns, and no node spans them: the wrapping cronError gives the grid a horizontal
+        // content bias, and the grid then laid out every node that spanned columns at its minimum
+        // width, the cron field 14 pixels wide and the time of day cut to "...".
         GridPane grid = new GridPane();
         grid.setHgap(8);
         grid.setVgap(8);
 
-        grid.add(manualMode, 0, 0, 3, 1);
+        grid.add(manualMode, 0, 0);
 
         grid.add(dailyMode, 0, 1);
-        grid.add(new HBox(6, new Label(messages.text("schedule.at")), timeOfDay), 1, 1, 2, 1);
+        grid.add(new HBox(6, new Label(messages.text("schedule.at")), timeOfDay), 1, 1);
 
         grid.add(weeklyMode, 0, 2);
-        grid.add(new HBox(6, new Label(messages.text("schedule.on")), daySelector), 1, 2, 2, 1);
+        grid.add(new HBox(6, new Label(messages.text("schedule.on")), daySelector), 1, 2);
 
         grid.add(intervalMode, 0, 3);
-        grid.add(new HBox(6, intervalSpinner, intervalUnit), 1, 3, 2, 1);
+        grid.add(new HBox(6, intervalSpinner, intervalUnit), 1, 3);
 
         grid.add(cronMode, 0, 4);
-        grid.add(cronField, 1, 4, 2, 1);
-        grid.add(cronError, 1, 5, 2, 1);
+        grid.add(cronField, 1, 4);
+        grid.add(cronError, 1, 5);
 
         preview.setPrefHeight(140);
         preview.setPlaceholder(new Label(messages.text("schedule.neverFires")));
@@ -200,8 +210,34 @@ public class ScheduleEditorPane extends VBox {
             }
             return;
         }
-        cronMode.setSelected(true);
         cronField.setText(initial.getCron());
+        // Schedule.dailyAt and weeklyOn are stored as the cron they make; shown as made.
+        String cron = initial.getCron().trim();
+        Matcher daily = DAILY.matcher(cron);
+        if (daily.matches() && showTime(daily)) {
+            dailyMode.setSelected(true);
+            return;
+        }
+        Matcher weekly = WEEKLY.matcher(cron);
+        if (weekly.matches() && showTime(weekly)) {
+            int day = Integer.parseInt(weekly.group(3));
+            daySelector.setValue(day == 0 ? DayOfWeek.SUNDAY : DayOfWeek.of(day));
+            weeklyMode.setSelected(true);
+            return;
+        }
+        cronMode.setSelected(true);
+    }
+
+    /** Puts the minute and hour of a daily or weekly cron in the spinners, if they are a time. */
+    private boolean showTime(Matcher cron) {
+        int minute = Integer.parseInt(cron.group(1));
+        int hour = Integer.parseInt(cron.group(2));
+        if (minute > 59 || hour > 23) {
+            return false;
+        }
+        hourSpinner.getValueFactory().setValue(hour);
+        minuteSpinner.getValueFactory().setValue(minute);
+        return true;
     }
 
     private void wireUpdates() {
