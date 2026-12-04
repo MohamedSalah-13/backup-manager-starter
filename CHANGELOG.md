@@ -147,6 +147,11 @@ All notable changes to this project are recorded here. The format follows
   produces chained backups does the same with the new `RestoreContext.replacesExisting(key)` and
   `markRestored(key)`. `isReplaceExisting()` is unchanged, true on the first backup of a chain
   only, so a database source never drops what an earlier backup restored.
+- **`ScheduleEditorPane` in a window:** the time of day, the day, the interval and the cron field
+  were laid out at their smallest width, so the spinners showed "..." and the cron field was a few
+  pixels wide. They now get the width they ask for. A schedule made with `Schedule.dailyAt` or
+  `weeklyOn` also reopened as a cron expression, `0 30 2 * * *`; it now reopens as daily or
+  weekly, with its time and day.
 - In Arabic, `BackupSettingsPane` showed a network share with its leading backslashes at the
   wrong end, `\\nas\backups\customers` as `nas\backups\customers\\`, in the list of destinations
   and in the hint under the folder. A path, bucket or folder now keeps the order it is written in
