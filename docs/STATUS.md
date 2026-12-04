@@ -1,16 +1,17 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-04
-- **Commit:** 49458ac (main)
-- **Summary:** 24 done · 0 in progress · 5 remaining
+- **Commit:** 5372736 (main)
+- **Summary:** 23 done · 0 in progress · 5 remaining
 
 Phases 1 to 4 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
 are complete: issues #1 to #19 and #23 are all closed, and #24's checkboxes are ticked for every
 one of them. Phase 5 (#20, #21, #22) has not started. 0.3.0 is the latest release; `main` is on
 0.4.0-SNAPSHOT, and none of phase 4 (#15 to #19 and #23) is in a release yet. Publishing to Maven
-Central is a goal of its own. CI passed on #19's pull request (#56), the last change merged:
-513 tests on Ubuntu, 3 of them skipped, and 505 on Windows, 40 of them skipped, because the
-MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
+Central is a goal of its own. After phase 4, two JavaFX fixes merged with the README's
+screenshots (#58, #59). CI passed on `main` after the last of them (5372736): 518 tests on
+Ubuntu, 3 of them skipped, and 510 on Windows, 40 of them skipped, because the MySQL, MariaDB
+and S3 tests need Docker, which only CI on Ubuntu has.
 
 ## Done
 
@@ -60,9 +61,12 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
 - [x] The panes in English and Arabic, laid out right to left in Arabic, with dates, sizes and
   digits for the locale; an application can reword any text or add a language with a bundle of
   its own. Progress names its step (`ProgressStep`), so the panes word the engine's progress in
-  their language while the English `detail` stays as it was. Tested headless on Monocle, not
-  viewed in a real window — `fx/BackupMessages.java`, `fx/messages_ar.properties`,
-  `core/model/ProgressStep.java`, #15 #47
+  their language while the English `detail` stays as it was. A value written left to right, such
+  as a network path, keeps its order inside Arabic text. Tested headless on Monocle; drawn from
+  real windows on Windows for the README's pictures, which is how two bugs were found and fixed:
+  the schedule editor's fields squashed to "..." and a network path's `\\` shown at its end —
+  `fx/BackupMessages.java`, `fx/messages_ar.properties`, `core/model/ProgressStep.java`,
+  #15 #47 #58 #59
 - [x] Notifications when a backup fails, is stored only in part, succeeds again after a failure,
   or when a job has had no good backup for too long: a webhook (full JSON or a chat service's
   text field), a Telegram bot, mail over STARTTLS or TLS; the JDK only, English and Arabic, sent
@@ -78,8 +82,8 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
   them too, so earlier backups still restore. A destination type is a `DestinationType` found by
   `ServiceLoader`; the local folder, S3, Google Drive and Dropbox have one. The desktop example
   has a Settings tab. Save forgets a removed destination's secrets only once the settings are
-  written, and refuses a cron expression that is not valid. Tested headless, not viewed in a real
-  window; the S3 connection test runs on CI's Ubuntu job — `core/settings/`,
+  written, and refuses a cron expression that is not valid. Tested headless, and drawn from real
+  windows for the README; the S3 connection test runs on CI's Ubuntu job — `core/settings/`,
   `core/storage/StorageCheck.java`, `fx/BackupSettingsPane.java`, #19 #56
 
 ### Tools
@@ -95,9 +99,11 @@ MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
   values are quoted — `util/ProcessRunner.java`, #14
 
 ### Project
-- [x] 513 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
+- [x] 518 tests, including MySQL/MariaDB, S3, Drive, Dropbox and JavaFX integration tests;
   CI on Ubuntu and Windows; Apache-2.0 licence; releases 0.1.0 and 0.2.0 through JitPack;
-  runnable examples; README in English and Arabic — #9 #10 #11 #12
+  runnable examples; README in English and Arabic, with pictures of the panes in each language,
+  drawn again by `ReadmeScreenshots` in the desktop example when a pane changes —
+  #9 #10 #11 #12 #58
 - [x] Release 0.3.0 with the fixes the integration tests found (MySQL views and missing
   database, S3 `list`, Dropbox `delete`, `FxBackupService`): tag `0.3.0` on 39749a0, GitHub
   Release, every module built by JitPack, `main` moved to 0.4.0-SNAPSHOT — #42 #43
@@ -129,9 +135,11 @@ Known limitation with no issue:
 - Can Google Drive service accounts store backups in a regular folder? They have no storage
   quota of their own, so uploads may need a Shared Drive (`supportsAllDrives`). Not verified
   against the real service.
-- Do the Arabic panes look right in a real window: the font, joined letters, alignment? Only the
-  headless tests have run them; `examples/README.md` gives the command for the desktop example
-  in Arabic. The settings screen is in the same position.
+- Do the Arabic panes work well in a visible window, in use? They have now been drawn from real
+  windows on Windows for the README (`docs/screenshots/ar`), and in those pictures the font,
+  joined letters and right-to-left alignment look right, after the two fixes of #58 and #59. No
+  one has yet typed into them or used them for a while; `examples/README.md` gives the command
+  for the desktop example in Arabic.
 - A backup is fetched from the destination whose name it recorded, so renaming or removing a
   destination in the settings strands the backups stored there until the name is back. The
   settings screen warns; should a removed destination stay on as one that restores but takes no
@@ -179,3 +187,9 @@ Known limitation with no issue:
   merge: a Save whose handler failed had already forgotten a removed destination's secrets, and
   a cron expression that was not valid saved the schedule before it. 513 tests on Ubuntu, 505 on
   Windows. 5 remaining; open questions unchanged.
+- 2026-12-04 (5372736): The README has pictures of the panes in English and Arabic (#58),
+  drawn from real windows by `ReadmeScreenshots`. Drawing them found two bugs, both fixed: the
+  schedule editor squashed its fields to "..." and reopened a daily or weekly schedule as cron
+  (#58), and the Arabic settings showed a network path's `\\` at its end (#59). 518 tests on
+  Ubuntu, 510 on Windows. The summary said 24 done but the list has 23; corrected. 5 remaining;
+  the open question on the Arabic panes narrowed to use in a visible window.
