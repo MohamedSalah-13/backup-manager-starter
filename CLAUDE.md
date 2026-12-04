@@ -56,10 +56,13 @@ backup-manager-storage-{s3,gdrive,dropbox}
 backup-manager-notify               ← notifications: webhook, Telegram, SMTP; the JDK only
 backup-manager-spring-boot-starter  ← auto-config, YAML binding, Actuator
 backup-manager-javafx               ← UI panes; JavaFX is `provided` scope
+backup-manager-cli                  ← standalone restore tool; a shaded `-all` jar with its drivers
 ```
 
 Core depends only on SLF4J, Jackson and commons-compress. Every SDK (AWS, Google, Dropbox,
 JDBC drivers) lives in its own module, and the starter declares them `<optional>true</optional>`.
+The CLI is an application, not a library, so it is the one module that brings its own drivers
+(SQLite, H2, MySQL) and an SLF4J binding; nothing should depend on it.
 Do not add a heavy dependency to core — that is the constraint the whole layout exists to
 protect.
 
@@ -268,6 +271,17 @@ only its scheme and host, Telegram strips the token, and SMTP never repeats the 
 refuses a server that does not offer the STARTTLS it was asked for, and checks the certificate's
 host name.
 
+**The restore tool needs only the files** (`backup-manager-cli`). It reads the record from the
+manifest beside the backup and restores through the library's own `RestoreEngine`, over an
+`InMemoryCatalog` holding the chain (found by `baseRecordId` among the manifests in the same
+folder) and a `LocalStorageProvider` on that folder, so a fix to restoring reaches the tool too.
+Without a manifest, the codec comes from the name, and a codec's suffix counts only after another
+extension (`orders.zip` is an H2 archive stored as it is, `orders.sql.zip` a zipped script); the
+encryption comes from `AesGcmEncryptor.readHeader`, which needs no key. A secret is never an
+argument: `Arguments` refuses `--password` and the like, and `Secrets` reads an environment
+variable or a prompt that does not echo. A target that already holds data is refused without
+`--replace`. A new source type needs a case in `RestoreTarget`, or the tool cannot restore it.
+
 **A restore test is not a restore** (`RestoreEngine.test`, `BackupManager.testAndRecord`). It
 fires `onRestoreTested` alone, never the `onRestore*` events, and it does not `claim` the job: it
 changes none of the job's data, and a weekly test must not make the nightly backup refuse to run.
@@ -371,6 +385,11 @@ Spring tests use `ApplicationContextRunner`, not `@SpringBootTest`.
 `RestoreTestTest` drives restore tests through a real engine: `ScratchFiles` is a source with a
 scratch target that records what it created and dropped, and `HoldingDisk` holds a test inside
 its download so a backup, or a deletion, can happen meanwhile.
+
+`BackupCliTest` runs the tool in the test's own JVM (`new BackupCli(env, prompt, out,
+err).run(args)`) on backups a real `BackupManager` wrote, in a folder with no catalog. Its MySQL
+test takes `MySqlTestServer` from db-mysql's test-jar, which is why that class and its `Server`
+are public.
 
 `BackupSchedulerTest` books runs against a fixed `Clock` and reads them back with `nextRunOf`,
 so a booking is checked exactly without waiting for it to fire.
