@@ -98,6 +98,9 @@ All notable changes to this project are recorded here. The format follows
   screen and makes the provider from what was entered. Core registers the local folder, and the
   S3, Google Drive and Dropbox modules register theirs. `StorageCheck.run(provider)` is the
   connection test, outside JavaFX.
+- `ScheduleEditorPane.problemProperty()` says why the form describes no schedule, such as a cron
+  expression not valid yet, while `getSchedule()` keeps the last one it did describe. The
+  settings screen refuses Save meanwhile.
 - `AesGcmEncryptor.withPasswords(password, earlier)` encrypts with a password and decrypts with it
   or any earlier one; `decryptOnly(passwords)` encrypts nothing and still reads what those
   passwords encrypted. `Encryptor.canDecrypt()`, true by default when `isEnabled()` is, is what a

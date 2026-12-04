@@ -354,6 +354,8 @@ public class BackupSettingsPane extends VBox {
             spinner.valueProperty().addListener((obs, old, value) -> edited());
         }
         scheduleEditor.scheduleProperty().addListener((obs, old, schedule) -> edited());
+        // An invalid cron expression leaves the schedule as it was, so only this changes.
+        scheduleEditor.problemProperty().addListener((obs, old, problem) -> edited());
         testing.addListener((obs, old, running) -> updateButtons());
         updateButtons();
     }
@@ -392,6 +394,9 @@ public class BackupSettingsPane extends VBox {
         }
         if (on && !password.getText().equals(repeat.getText())) {
             found.add(messages.text("settings.problem.passwordsDiffer"));
+        }
+        if (!scheduleEditor.getProblem().isEmpty()) {
+            found.add(messages.text("settings.problem.schedule", scheduleEditor.getProblem()));
         }
         problems.setAll(found);
 
@@ -523,7 +528,11 @@ public class BackupSettingsPane extends VBox {
 
     // ------------------------------------------------------------------ saving
 
-    /** Called with the settings each time Save succeeds. */
+    /**
+     * Called by Save with the settings, once their secrets are in the store and before the
+     * secrets of the destinations removed are forgotten. When it throws, nothing is taken as
+     * saved; see {@link #save()}.
+     */
     public void setOnSave(SaveHandler handler) {
         this.onSave = handler;
     }
@@ -563,18 +572,23 @@ public class BackupSettingsPane extends VBox {
     }
 
     /**
-     * Saves what the pane shows, as the Save button does before it calls the handler: writes the
-     * secrets typed in to the {@link SecretStore}, removes those of the destinations removed,
-     * makes a new password the current one while keeping the one it replaces, and returns the
-     * settings. Writing the settings themselves is the caller's.
+     * Saves what the pane shows, as the Save button does: writes the secrets typed in to the
+     * {@link SecretStore}, makes a new password the current one while keeping the one it
+     * replaces, and hands the settings to the {@linkplain #setOnSave save handler}, which writes
+     * them. Only once the handler has returned are the secrets of the destinations removed
+     * forgotten and the settings taken as saved. When it throws, the settings saved before stay
+     * the pane's, with every secret they need, and the fields keep what was typed for another try.
      *
      * @throws IllegalStateException when {@link #getProblems()} is not empty
+     * @throws Exception             what the secret store or the save handler threw
      */
-    public BackupSettings save() throws IOException {
+    public BackupSettings save() throws Exception {
         if (!problems.isEmpty()) {
             throw new IllegalStateException(problems.get(0));
         }
         BackupSettings next = currentSettings();
+        // Written before the handler, which builds the job from them, and removing nothing the
+        // settings saved before need: a new password keeps the one it replaces.
         for (DestinationEditor editor : editors) {
             Destination destination = editor.toDestination();
             for (Map.Entry<String, TextInputControl> field : editor.secretFields().entrySet()) {
@@ -589,17 +603,22 @@ public class BackupSettingsPane extends VBox {
                 }
             }
         }
-        for (Destination before : saved.getDestinations()) {
-            if (next.findDestination(before.id()).isEmpty()) {
-                saved.forgetSecrets(before, secrets);
-            }
-        }
         if (encrypt.isSelected() && !password.getText().isEmpty()) {
             char[] typed = password.getText().toCharArray();
             try {
                 next.changePassword(secrets, typed);
             } finally {
                 Arrays.fill(typed, '\0');
+            }
+        }
+        if (onSave != null) {
+            onSave.saved(next);
+        }
+        // Only now: had the handler failed, the settings it did not replace would still name
+        // these destinations, and could not make them again without their secrets.
+        for (Destination before : saved.getDestinations()) {
+            if (next.findDestination(before.id()).isEmpty()) {
+                saved.forgetSecrets(before, secrets);
             }
         }
         saved = next;
@@ -620,10 +639,7 @@ public class BackupSettingsPane extends VBox {
 
     private void saveClicked() {
         try {
-            BackupSettings settings = save();
-            if (onSave != null) {
-                onSave.saved(settings);
-            }
+            save();
             result = messages.text("settings.saved");
             resultStyle = OK_STYLE;
         } catch (Exception e) {

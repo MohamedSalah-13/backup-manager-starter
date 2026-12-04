@@ -17,6 +17,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Spinner;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.scene.control.TextField;
 import javafx.scene.control.TextInputControl;
 import javafx.scene.control.TitledPane;
 import org.junit.jupiter.api.BeforeAll;
@@ -210,6 +211,62 @@ class BackupSettingsPaneTest {
         });
 
         assertThat(secrets.get(initial.secretKey(vault, "token"))).isEmpty();
+    }
+
+    @Test
+    void aSaveThatFailsForgetsNoSecretAndKeepsTheSettingsSavedBefore() throws Exception {
+        Destination vault = Destination.create(TestVaultType.ID, "vault", Map.of("folder", temp.toString()));
+        BackupSettings initial = BackupSettings.create().withDestinations(List.of(vault));
+        String token = initial.secretKey(vault, "token");
+        secrets.put(token, "open sesame".toCharArray());
+        AtomicReference<String> failure = new AtomicReference<>("The disk is full");
+
+        onFx(() -> {
+            BackupSettingsPane pane = new BackupSettingsPane(initial, secrets, ENGLISH);
+            pane.setOnSave(settings -> {
+                if (failure.get() != null) {
+                    throw new IOException(failure.get());
+                }
+            });
+            button(pane, "settings-remove").fire();
+            add(pane, "local");
+            field(pane, "settings-field-path").setText(temp.resolve("backups").toString());
+
+            button(pane, "settings-save").fire();
+
+            assertThat(label(pane, "settings-status").getText()).isEqualTo("Not saved: The disk is full");
+            assertThat(secrets.get(token)).as("the settings still saved name the vault").isPresent();
+            assertThat(visible(label(pane, "settings-destinations-note")))
+                    .as("the vault is still among the settings saved").isTrue();
+
+            failure.set(null);
+            button(pane, "settings-save").fire();
+
+            assertThat(label(pane, "settings-status").getText()).isEqualTo("The settings are saved.");
+            assertThat(secrets.get(token)).isEmpty();
+            assertThat(visible(label(pane, "settings-destinations-note"))).isFalse();
+            return null;
+        });
+    }
+
+    @Test
+    void aCronExpressionNotValidStopsSaveInsteadOfSavingTheScheduleBefore() throws Exception {
+        onFx(() -> {
+            BackupSettingsPane pane = new BackupSettingsPane(
+                    BackupSettings.create().withDestinations(List.of(local())), secrets, ENGLISH);
+            radio(pane, "Cron expression").setSelected(true);
+            TextField cron = nodes(pane, TextField.class).filter(f -> "0 0 2 * * *".equals(f.getText()))
+                    .findFirst().orElseThrow();
+
+            cron.setText("every night");
+            assertThat(pane.getProblems()).containsExactly("Schedule tab: Not a valid cron expression yet");
+            assertThat(button(pane, "settings-save").isDisabled()).isTrue();
+
+            cron.setText("0 0 3 * * *");
+            assertThat(pane.getProblems()).isEmpty();
+            assertThat(pane.currentSettings().getSchedule().orElseThrow().getCron()).isEqualTo("0 0 3 * * *");
+            return null;
+        });
     }
 
     @Test
