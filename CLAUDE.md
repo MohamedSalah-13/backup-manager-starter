@@ -388,6 +388,12 @@ desktop example keeps its whole backup configuration in `DemoBackupSetup`, outsi
 `Application` class, so a headless test can run it — worth copying for any UI code that
 configures the library.
 
+The README's pictures (`docs/screenshots/en` and `ar`) are drawn by `ReadmeScreenshots` in the
+desktop example, from real windows shown off the screen, so it needs a desktop and runs only
+with `-Dscreenshots=true`; run it again when a pane changes. A pane laid out in a `Scene` alone,
+with `applyCss()` and `layout()`, is laid out as a window lays it out: `ScheduleEditorPaneTest`
+checks every control's width that way.
+
 The cloud destinations are tested through their real SDKs. S3 runs against S3Mock
 (`adobe/s3mock`, pinned) in Docker, or a service named by `-Dbackup.test.s3=http://host:port`
 with `.user` and `.password`; MinIO's images can no longer be pulled without an account.
