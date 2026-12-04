@@ -1,18 +1,17 @@
 # Project Status
 
 - **Last reviewed:** 2026-12-04
-- **Commit:** b8b80c4 (feat/18-standalone-restore-tool, with #18 on top)
+- **Commit:** 0476f0f (main)
 - **Summary:** 23 done · 0 in progress · 6 remaining
 
 Phases 1 to 3 of the 1.0 plan ([#24](https://github.com/MohamedSalah-13/backup-manager-starter/issues/24))
 are complete: issues #1 to #14 are all closed, and #24's checkboxes are ticked for them and for
-#15 to #17 and #23. Phase 4 is under way: #16, #15, #17 and #23 are merged, #18 is done on its
-branch, and #19 is open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
+#15 to #18 and #23. Phase 4 is down to one item: #16, #15, #17, #23 and #18 are merged and
+closed, and #19 is open. Phase 5 has not started. 0.3.0 is the latest release; `main` is on
 0.4.0-SNAPSHOT, and none of #15, #16, #17, #23 or #18 is in a release yet. Publishing to Maven
-Central is a goal of its own. A full local build of this branch on Windows passed: 424 tests,
-39 of them skipped, without the 7 S3 tests and before #51 and #53 were merged into it; after
-them, core, the MySQL and file sources and the CLI passed again (294 tests, 39 skipped). The
-MySQL, MariaDB and S3 tests need Docker, which CI on Ubuntu has.
+Central is a goal of its own. CI passed on #18's pull request (#52), the last change merged:
+452 tests on Ubuntu, 2 of them skipped, and 445 on Windows, 39 of them skipped, because the
+MySQL, MariaDB and S3 tests need Docker, which only CI on Ubuntu has.
 
 ## Done
 
@@ -155,3 +154,6 @@ Known limitation with no issue:
   password alone. Testing it found that an incremental chain of file backups restored a file
   changed after the full backup with its old content; fixed and merged as #53. 452 tests.
   6 remaining; open questions unchanged.
+- 2026-12-04 (0476f0f): #18 merged (#52) and closed, and its box in #24 ticked; phase 4 has only
+  #19 left. No other code changes; the merged branches deleted locally. Remaining items and open
+  questions unchanged.
