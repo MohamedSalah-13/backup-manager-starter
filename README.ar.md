@@ -9,10 +9,7 @@
 ![JavaFX](https://img.shields.io/badge/JavaFX-21-2E7DAF?logo=java&logoColor=white)
 ![Maven](https://img.shields.io/badge/Maven-3.9+-C71A36?logo=apachemaven&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL_·_MariaDB-backup-4479A1?logo=mysql&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite_·_H2_·_Derby-backup-003B57?logo=sqlite&logoColor=white)
-![Storage](https://img.shields.io/badge/Storage-S3_·_Drive_·_Dropbox-FF9900)
 [![CI](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/MohamedSalah-13/backup-manager-starter/actions/workflows/ci.yml)
-![Last commit](https://img.shields.io/github/last-commit/MohamedSalah-13/backup-manager-starter)
 [![License](https://img.shields.io/badge/License-Apache_2.0-D22128?logo=apache&logoColor=white)](LICENSE)
 [![JitPack](https://jitpack.io/v/MohamedSalah-13/backup-manager-starter.svg)](https://jitpack.io/#MohamedSalah-13/backup-manager-starter)
 
@@ -79,6 +76,30 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 
 الإصدارات الأقدم والقائمة الكاملة في [CHANGELOG.md](CHANGELOG.md).
 
+### قادم في 0.4.0 (على `main`، لم يصدر بعد)
+
+> **عند الترقية:** شاشات JavaFX تتبع الآن لغة الجهاز، فتظهر بالعربية على نظام عربي؛ مرّر
+> `BackupMessages.forLocale(Locale.ENGLISH)` لإبقائها بالإنجليزية. الكود الذي يفكّك `BackupProgress`
+> أو `BackupManager.JobStatus` بـ record pattern عليه أن يضيف المكوّن الجديد.
+
+**جديد**
+- أداة استعادة مستقلة، `backup-manager-cli`: تفحص النسخة أو تتحقق منها أو تستخرجها أو تستعيدها من
+  ملفها وكلمة مرورها فقط، على جهاز ليس عليه التطبيق ولا فهرسه.
+- اختبار الاستعادة بجدول خاص به: تُقرأ أحدث نسخة كاملة، أو تُستعاد إلى قاعدة بيانات مؤقتة تُحذف
+  بعدها، وتظهر النتيجة في Actuator وسجل JavaFX والتنبيهات.
+- التنبيهات، في الموديول الجديد `backup-manager-notify`: عبر webhook (Slack وDiscord وGoogle Chat)
+  أو بوت Telegram أو بريد SMTP، حين تفشل نسخة، أو تُحفظ جزئيًا، أو تعود للعمل، أو لا تنجح أي نسخة
+  لمدة أطول مما يجب.
+- شاشات JavaFX بالعربية من اليمين إلى اليسار، مع التواريخ والأحجام والأرقام حسب اللغة.
+- لتطبيقات سطح المكتب: الموعد الذي فات والتطبيق مغلق يُعوَّض عند تشغيله، ويمكن أخذ نسخة أخيرة عند
+  إغلاقه.
+
+**إصلاحات**
+- استعادة نسخة ملفات تزايدية أو تفاضلية تعيد الآن أحدث نسخة من كل ملف، لا نسخة النسخ الكامل.
+- H2: الاستعادة إلى هدف آخر لم تعد تكتب فوق القاعدة الحية.
+- JavaFX: "كل المهام" في السجل لم تعد تفقد نسخ المهام الأخرى حين تعمل مهمة واحدة.
+- `Schedule.every(interval, initialDelay)` ينتظر الآن التأخير الأولي قبل أول تشغيل.
+
 ### 0.3.0
 
 > **عند الترقية:** 0.3.0 يقرأ النسخ التي كتبها 0.2.0. لكن نسخة MySQL أو MariaDB أُخذت عبر JDBC
@@ -97,22 +118,6 @@ Backup Manager يضع كل ما يحتاجه التطبيق للنسخ الاح�
 - Dropbox: نسخة حذفها أحد يدوياً لم تعد تعطّل الـ retention.
 - JavaFX: النسخة الفاشلة تصل إلى `onFailure` لا `onSuccess`، وإلغاء الـ task المُعاد يوقف النسخ،
   و`running` يبقى true حتى تنتهي آخر عملية.
-
-### 0.2.0
-
-> **عند الترقية:** النسخ التي يشفّرها 0.2.0 بصيغة التشفير 2، ولا يستطيع 0.1.0 قراءتها. حدّث كل جهاز
-> يستعيد قبل الاعتماد على النسخ الجديدة. أما 0.2.0 فيقرأ النسخ التي كتبها 0.1.0.
-
-**تغييرات**
-- صيغة التشفير 2: كل chunk يحمل علامة "آخر chunk" موثّقة، فالملف المبتور عند حد chunk يُرفض حتى مع
-  نهاية مزوّرة، والنسخة الفارغة تكشف كلمة المرور الخاطئة.
-- النسخ الجديدة المشفّرة بكلمة مرور تستخدم 600,000 تكرار لـ PBKDF2، وهو رقم OWASP لـ SHA-256.
-
-**إصلاحات**
-- على ويندوز، كان الملف الذي يمرّر كلمة مرور قاعدة البيانات إلى `mysqldump` قابلاً للقراءة من
-  مستخدمي الجهاز الآخرين أثناء عمل الأداة. الآن لا يقرؤه إلا مالكه.
-- كلمة مرور قاعدة البيانات التي فيها `#` كانت تُقطع في ذلك الملف فيفشل الدخول.
-- رقم تكرارات تالف في ملف مشفّر كان يعلّق الاستعادة لساعات.
 
 ## التقنيات
 
